@@ -1,6 +1,6 @@
 // Loaded only after the helper verifies the supported flue.dll SHA256.
 // Commands and results stay on the private helper pipe; no localhost endpoint.
-(function (pageSource) {
+(function (pageSource, searchSource) {
   'use strict';
   const signatures = [
     [0x2864a20, '415741564154565755534881eca00200000f29b424900200'],
@@ -22,6 +22,7 @@
   const innerType = runtime.base.add(0xbdcecb0), contentsType = runtime.base.add(0xbec18b8);
   const token = Date.now().toString(36) + Math.random().toString(36).slice(2);
   const pages = new Map(), calls = new Map(), acknowledgements = new Map();
+  const searches = new Map();
   // The supported constructor checks this PartitionAlloc pool base before
   // retaining browser objects. Read it rather than caching an observed address.
   const allocationMask = ptr('0xfffffffc00000000');
@@ -73,18 +74,47 @@
       acknowledgements.set(ack.request_id, { request_id: ack.request_id, state: ack.state });
     }
   };
+  rpc.exports.searchRequest = command => {
+    const id = command?.request_id;
+    if (stopped || typeof id !== 'string' || !/^[a-zA-Z0-9-]{1,100}$/.test(id)) return;
+    if (searches.has(id)) return;
+    if (searches.size >= 8 || typeof command.keyword !== 'string' || !command.keyword || Array.from(command.keyword).length > 100 ||
+      ![1,3].includes(command.type) || typeof command.next_marker !== 'string' || command.next_marker.length > 8192 ||
+      !Number.isFinite(command.timeout_ms) || command.timeout_ms <= 0 || command.timeout_ms > 60000) {
+      send({ kind: 'search_response', request_id: id, error: 'invalid_request' }); return;
+    }
+    searches.set(id, { command, deadline: Date.now() + command.timeout_ms, page: null });
+  };
+  rpc.exports.searchCancel = id => {
+    const job = searches.get(id), page = job && pages.get(job.page);
+    if (page) { (page.cancelled ||= new Set()).add(id); page.due = 0; }
+    searches.delete(id);
+  };
   rpc.exports.stopPages = () => { stopped = true; for (const page of pages.values()) page.due = 0; };
   Interceptor.attach(runtime.base.add(0x5b010f0), {
     onEnter(args) {
       try {
         if (!readable(args[1], 32) || args[1].add(24).readU8() !== 4) return;
-        const raw = stringAt(args[1], 128 << 10);
+        const raw = stringAt(args[1], 8 << 20);
         if (!raw || !raw.startsWith('{"wxChannelPage":' + JSON.stringify(token))) return;
         const response = JSON.parse(raw), call = calls.get(response.call);
         if (!call) return;
         calls.delete(response.call);
         const page = pages.get(call.page);
-        if (page) { page.active = response.result?.mounted === true; page.due = Date.now() + (page.active ? 700 : 15000); }
+        if (page) {
+          page.active = response.result?.mounted === true;
+          page.searchReady = response.result?.search?.ready === true;
+          page.searchSeen = Date.now();
+          page.due = Date.now() + (page.active || page.searchReady ? 700 : 15000);
+        }
+        for (const result of (response.result?.search?.responses || []).slice(0,8)) {
+          const job = searches.get(result.request_id);
+          if (!job || job.page !== call.page) continue;
+          searches.delete(result.request_id);
+          if (typeof result.raw === 'string' && result.raw.length <= (2 << 20) && !result.error) {
+            send({ kind: 'search_response', request_id: result.request_id, raw: result.raw });
+          } else send({ kind: 'search_response', request_id: result.request_id, error: 'query_failed' });
+        }
         for (const id of response.result?.acknowledged || []) {
           const sent = call.acks.find(ack => ack.request_id === id);
           if (sent && acknowledgements.get(id)?.state === sent.state) acknowledgements.delete(id);
@@ -104,15 +134,30 @@
   function pump() {
     if (executing || !mainThread || Process.getCurrentThreadId() !== mainThread) return;
     const now = Date.now();
+    for (const [id, job] of searches) if (job.deadline <= now || (job.page && !pages.has(job.page))) {
+      rpc.exports.searchCancel(id);
+      send({ kind: 'search_response', request_id: id, error: 'timeout' });
+    }
     for (const [id, call] of calls) if (now - call.at > 5000) calls.delete(id);
     if (calls.size >= 32) return;
     for (const [id, page] of pages) {
       if (page.due > now || !valid(page.inner)) continue;
       page.due = now + 4000;
       const call = ++nextCall, acks = Array.from(acknowledgements.values());
-      const source = stopped ? 'globalThis.__wxChannelLiteAppPage?.dispose();return {mounted:false};' :
+      const commands = [], cancelled = Array.from(page.cancelled || []);
+      if (!stopped && page.searchReady && now - page.searchSeen < 6000) {
+        for (const job of searches.values()) if (!job.page) {
+          job.page = id;
+          commands.push({ ...job.command, timeout_ms: Math.max(1,job.deadline - now) });
+          break;
+        }
+      }
+      page.cancelled?.clear();
+      const source = stopped ? 'globalThis.__wxChannelLiteAppPage?.dispose();globalThis.__wxChannelLiteAppSearch?.dispose();return {mounted:false};' :
         'if(location.origin!=="https://liteapp.weixin.qq.com"||!location.pathname.startsWith("/a/finder/wxalite28e098851253e34f4777f7ca024236fd/"))return {mounted:false};' +
-        pageSource + '\nreturn globalThis.__wxChannelLiteAppPage?.tick(' + JSON.stringify(acks) + ')||{mounted:false};';
+        pageSource + '\n' + searchSource +
+        '\nconst page=globalThis.__wxChannelLiteAppPage?.tick(' + JSON.stringify(acks) + ')||{mounted:false};' +
+        'return {...page,search:globalThis.__wxChannelLiteAppSearch?.tick(' + JSON.stringify(commands) + ',' + JSON.stringify(cancelled) + ')||{ready:false,responses:[]}};';
       const code = 'JSON.stringify({wxChannelPage:' + JSON.stringify(token) + ',call:' + call + ',result:(()=>{' + source + '})()})';
       // Same UTF16 string and no-op callback ownership as TabWrapper's own ABI.
       const data = Memory.allocUtf16String(code), value = Memory.alloc(24), holder = Memory.alloc(8);
@@ -145,5 +190,6 @@
   });
   setInterval(scan, 1000);
   setInterval(() => send({ kind: 'page_health', mounted: Array.from(pages.values()).filter(p => p.active).length,
-    candidates: pages.size, executions: nextCall, read_failures: failures }), 5000);
-})(liteappPageSource);
+    candidates: pages.size, executions: nextCall, read_failures: failures,
+    search_ready: Array.from(pages.values()).filter(p => p.searchReady && Date.now() - p.searchSeen < 6000 && valid(p.inner)).length }), 5000);
+})(liteappPageSource, typeof liteappSearchSource === 'string' ? liteappSearchSource : '');

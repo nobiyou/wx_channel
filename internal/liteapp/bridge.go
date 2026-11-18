@@ -28,6 +28,9 @@ var pageSource []byte
 //go:embed native_pages.js
 var pageAgentSource []byte
 
+//go:embed search.js
+var searchPageSource []byte
+
 type PageDownload struct {
 	RequestID string `json:"request_id"`
 	RecordID  string `json:"record_id"`
@@ -51,6 +54,8 @@ type Status struct {
 	PageCandidates   int    `json:"page_candidates"`
 	PageExecutions   int    `json:"page_executions"`
 	PageReadFailures int    `json:"page_read_failures"`
+	SearchReady      bool   `json:"search_ready"`
+	SearchPages      int    `json:"search_pages"`
 }
 
 type Bridge struct {
@@ -60,6 +65,7 @@ type Bridge struct {
 	status      Status
 	download    func(context.Context, PageDownload) error
 	pageRequest func(PageDownload)
+	search      *searchCalls
 }
 
 // SetPageDownloader enables page controls only when the app owns a downloader.
@@ -73,10 +79,16 @@ func New(options Options, accept func(string, time.Time) (int, error)) *Bridge {
 	if options.Python != "" {
 		state = "starting"
 	}
-	return &Bridge{options: options, accept: accept, status: Status{State: state}}
+	return &Bridge{options: options, accept: accept, status: Status{State: state}, search: &searchCalls{}}
 }
 
-func (b *Bridge) Snapshot() Status { b.mu.RLock(); defer b.mu.RUnlock(); return b.status }
+func (b *Bridge) Snapshot() Status {
+	b.mu.RLock()
+	status := b.status
+	b.mu.RUnlock()
+	status.SearchReady, status.SearchPages = b.search.available()
+	return status
+}
 func (b *Bridge) state(state string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -112,7 +124,7 @@ func (b *Bridge) Run(ctx context.Context) error {
 		return errors.New("create LiteApp helper directory failed")
 	}
 	defer os.RemoveAll(dir)
-	for name, data := range map[string][]byte{"capture.py": helperSource, "native.js": agentSource, "page.js": pageSource, "native_pages.js": pageAgentSource} {
+	for name, data := range map[string][]byte{"capture.py": helperSource, "native.js": agentSource, "page.js": pageSource, "native_pages.js": pageAgentSource, "search.js": searchPageSource} {
 		if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
 			b.state("helper_failed")
 			return errors.New("write LiteApp helper failed")
@@ -140,6 +152,17 @@ func (b *Bridge) Run(ctx context.Context) error {
 	}
 	var stopOnce sync.Once
 	var inputMu sync.Mutex
+	b.search.start(func(value any) error {
+		body, err := json.Marshal(value)
+		if err != nil {
+			return err
+		}
+		inputMu.Lock()
+		defer inputMu.Unlock()
+		_, err = input.Write(append(body, '\n'))
+		return err
+	})
+	defer b.search.stop()
 	stop := func() {
 		stopOnce.Do(func() { inputMu.Lock(); defer inputMu.Unlock(); input.Write([]byte("stop\n")); input.Close() })
 	}
@@ -206,6 +229,8 @@ func (b *Bridge) consume(input io.Reader) error {
 			RecordID     string `json:"record_id"`
 			Candidates   int    `json:"candidates"`
 			Executions   int    `json:"executions"`
+			SearchReady  int    `json:"search_ready"`
+			Error        string `json:"error"`
 		}
 		if json.Unmarshal(scanner.Bytes(), &event) != nil {
 			return errors.New("invalid LiteApp helper protocol")
@@ -236,6 +261,16 @@ func (b *Bridge) consume(input io.Reader) error {
 				b.pageRequest(PageDownload{RequestID: event.RequestID, RecordID: event.RecordID, Raw: event.Raw})
 			}
 			continue
+		}
+		if event.Kind == "search_response" {
+			b.search.complete(event.RequestID, event.Raw, event.Error)
+			continue
+		}
+		if event.Kind == "page_health" {
+			b.search.health(event.SearchReady)
+		}
+		if event.Kind != "ready" && (event.Kind == "detached" || event.Kind == "attach_failed" || event.Kind == "agent_error" || event.Kind == "capture_overflow" || event.Kind == "stopped" || event.Kind == "unsupported_runtime") {
+			b.search.health(0)
 		}
 		b.mu.Lock()
 		switch event.Kind {

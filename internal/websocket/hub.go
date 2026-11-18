@@ -276,6 +276,9 @@ func (h *Hub) callAPIOnClient(ctx context.Context, client *Client, key string, b
 	// 增加活跃请求计数
 	client.IncrementActiveRequests()
 	defer client.DecrementActiveRequests()
+	if client.localCall != nil {
+		return client.callLocal(ctx, key, body, timeout)
+	}
 
 	// 生成请求 ID
 	id := atomic.AddUint64(&h.reqSeq, 1)

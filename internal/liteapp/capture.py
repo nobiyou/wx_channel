@@ -66,9 +66,10 @@ def main():
     threading.Thread(target=stdin_control, daemon=True).start()
     device = frida.get_local_device()
     source = pathlib.Path(__file__).with_name('native.js').read_text(encoding='utf-8')
-    if args.page_buttons:
-        source += '\nconst liteappPageSource = ' + json.dumps(pathlib.Path(__file__).with_name('page.js').read_text(encoding='utf-8')) + ';\n'
-        source += pathlib.Path(__file__).with_name('native_pages.js').read_text(encoding='utf-8')
+    page_source = pathlib.Path(__file__).with_name('page.js').read_text(encoding='utf-8') if args.page_buttons else ''
+    source += '\nconst liteappPageSource = ' + json.dumps(page_source) + ';\n'
+    source += 'const liteappSearchSource = ' + json.dumps(pathlib.Path(__file__).with_name('search.js').read_text(encoding='utf-8')) + ';\n'
+    source += pathlib.Path(__file__).with_name('native_pages.js').read_text(encoding='utf-8')
     events = queue.Queue(maxsize=32)
     blocked = set()
     attempts = {}
@@ -113,7 +114,7 @@ def main():
             def message(value, unused, session_overflow=overflow, session_detached=detached):
                 if value.get('type') == 'send':
                     payload = value.get('payload', {})
-                    if payload.get('kind') not in ('response', 'ready', 'health', 'page_health', 'page_download'):
+                    if payload.get('kind') not in ('response', 'ready', 'health', 'page_health', 'page_download', 'search_response'):
                         return
                 else:
                     payload = {'kind': 'agent_error'}
@@ -128,11 +129,16 @@ def main():
             script.on('message', message)
             script.load()
             while not stop.is_set() and not detached.is_set():
-                if args.page_buttons:
-                    try:
-                        script.exports_sync.page_ack(controls.get_nowait())
-                    except queue.Empty:
-                        pass
+                try:
+                    command = controls.get_nowait()
+                    if command.get('kind') == 'search_request':
+                        script.exports_sync.search_request(command)
+                    elif command.get('kind') == 'search_cancel':
+                        script.exports_sync.search_cancel(command.get('request_id'))
+                    elif args.page_buttons:
+                        script.exports_sync.page_ack(command)
+                except queue.Empty:
+                    pass
                 try:
                     emit(events.get(timeout=0.25))
                 except queue.Empty:
@@ -147,7 +153,7 @@ def main():
             if 'pid' in locals() and attempts.get(pid, 0) >= 3:
                 blocked.add(pid)
         finally:
-            if script is not None and args.page_buttons:
+            if script is not None:
                 try:
                     script.exports_sync.stop_pages()
                     # Best-effort immediate cleanup; each page also has a 7s lease.

@@ -1,0 +1,63 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+
+function environment(api) {
+  const chunks = [[[965], { 87318: function () { const path = '/cgi-bin/micromsg-bin/pc_findersearch'; return path + 'finderSearch'; } }]];
+  chunks.push = function (entry) { entry[2](() => ({ u8: api })); return Array.prototype.push.call(this, entry); };
+  const timers = new Map();
+  const root = { location: { origin: 'https://liteapp.weixin.qq.com', pathname: '/a/finder/wxalite28e098851253e34f4777f7ca024236fd/pages/lite/home' },
+    document: { getElementById: () => ({ __vue_app__: {} }) }, webpackChunk: chunks,
+    setTimeout(fn) { timers.set(1,fn); return 1; }, clearTimeout(id) { timers.delete(id); } };
+  vm.runInNewContext(fs.readFileSync(`${__dirname}/search.js`, 'utf8'), { globalThis: root, URL });
+  return { root, api: root.__wxChannelLiteAppSearch, timers };
+}
+const settle = () => new Promise(resolve => setImmediate(resolve));
+
+test('search uses the existing scene mapping and cursor, preserving exact IDs', async () => {
+  for (const type of [1, 3]) {
+    const calls = [], env = environment({ async finderSearch(payload) { calls.push(payload); return { errCode: 0, data: { objectList: [{ id: '18446744073709551615' }] } }; } });
+    const command = { request_id: 'request-1', keyword: '测试', type, next_marker: encodeURIComponent('cursor+/%'), timeout_ms: 1000 };
+    assert.equal(env.api.tick([command], []).ready, true);
+    env.api.tick([command], []); await settle();
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].scene, type === 3 ? 19 : 13);
+    assert.equal(calls[0].lastBuff, 'cursor+/%'); assert.equal(calls[0].lastBuffer, 'cursor+/%');
+    const result = env.api.tick([], []).responses[0];
+    assert.equal(result.request_id, command.request_id);
+    assert.equal(JSON.parse(result.raw).data.objectList[0].id, '18446744073709551615');
+    assert.equal(env.api.tick([], []).responses.length, 0);
+  }
+});
+
+test('cancel and disposal discard a late native response', async () => {
+  for (const mode of ['cancel', 'dispose']) {
+    let complete;
+    const env = environment({ finderSearch() { return new Promise(resolve => { complete = resolve; }); } });
+    env.api.tick([{ request_id: 'cancelled', keyword: '测试', type: 1, timeout_ms: 1000 }], []);
+    await settle();
+    if (mode === 'cancel') env.api.tick([], ['cancelled']); else env.api.dispose();
+    complete({ errCode: 0, data: { infoList: [] } }); await settle();
+    if (mode === 'cancel') assert.equal(env.api.tick([], []).responses.length, 0);
+    else { assert.equal(env.root.__wxChannelLiteAppSearch, undefined); assert.equal(env.timers.size, 0); }
+  }
+});
+
+test('unsupported pages and unavailable modules never advertise search readiness', () => {
+  const env = environment({}); assert.equal(env.api.tick([], []).ready, false);
+  const other = environment({ finderSearch() { throw new Error('must not be invoked'); } });
+  other.root.location.origin = 'https://example.com';
+  assert.equal(other.api.tick([], []).ready, false);
+  assert.equal(other.root.__wxChannelLiteAppSearch, undefined);
+});
+
+test('the existing 100 character search limit counts Unicode characters', async () => {
+  const calls = [], env = environment({ async finderSearch(payload) { calls.push(payload); return { errCode: 0, data: { objectList: [] } }; } });
+  const keyword = '😀'.repeat(100);
+  const tick = env.api.tick([{ request_id: 'unicode', keyword, type: 3, timeout_ms: 1000 }], []);
+  await settle();
+  assert.equal(tick.responses.length, 0);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].query, keyword);
+});

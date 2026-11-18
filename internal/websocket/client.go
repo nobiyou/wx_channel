@@ -44,6 +44,8 @@ type Client struct {
 	apiProbeError  string
 	methods        map[string]bool
 	activeRequests int32 // 活跃请求数（原子操作）
+	localSnapshot  func() ClientStateBody
+	localCall      func(context.Context, string, interface{}, time.Duration) (json.RawMessage, error)
 }
 
 // NewClient 创建新的客户端
@@ -239,6 +241,9 @@ func (c *Client) Send(data []byte) error {
 	if c.closed {
 		return errors.New("client is closed")
 	}
+	if c.localCall != nil {
+		return errors.New("local API client does not support page commands")
+	}
 
 	select {
 	case c.send <- data:
@@ -262,7 +267,9 @@ func (c *Client) Close() {
 	if !c.closed {
 		c.closed = true
 		c.cancel()
-		c.Conn.Close(websocket.StatusNormalClosure, "")
+		if c.Conn != nil {
+			c.Conn.Close(websocket.StatusNormalClosure, "")
+		}
 		close(c.send)
 	}
 }
@@ -383,7 +390,7 @@ func (c *Client) SupportsKey(key string) bool {
 	case "key:channels:fetch_feed_comment_list":
 		return c.methods["finderGetCommentList"]
 	default:
-		return true
+		return c.localCall == nil
 	}
 }
 
@@ -392,8 +399,12 @@ func (c *Client) Status() ClientStatus {
 }
 
 func (c *Client) statusAt(now time.Time, staleAfter time.Duration) ClientStatus {
+	c.refreshLocalState()
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.localSnapshot != nil {
+		now = time.Now()
+	}
 
 	methods := make(map[string]bool, len(c.methods))
 	for k, v := range c.methods {
@@ -454,8 +465,12 @@ func (c *Client) statusAt(now time.Time, staleAfter time.Duration) ClientStatus 
 }
 
 func (c *Client) IsFresh(now time.Time, staleAfter time.Duration) bool {
+	c.refreshLocalState()
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.localSnapshot != nil {
+		now = time.Now()
+	}
 	return isFreshAt(now, staleAfter, c.lastSeen) &&
 		isAPIFunctionallyFreshAt(now, c.apiProbeStatus, c.apiProbeAt)
 }
