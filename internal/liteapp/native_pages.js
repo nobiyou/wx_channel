@@ -28,7 +28,7 @@
   let owner = readable(runtime.base.add(0xdc81488), 8) ? runtime.base.add(0xdc81488).readPointer() : null;
   if (owner && (owner.isNull() || !owner.and(allocationMask).equals(owner))) owner = null;
   let mainThread = Process.enumerateThreads().find(t => t.name === 'CrBrowserMain')?.id || 0;
-  let stopped = false, executing = false, nextCall = 0, lastScan = 0, failures = 0;
+  let stopped = false, executing = false, nextCall = 0, lastScan = 0, failures = 0, scanCursor = null;
   function valid(inner) {
     return readable(inner, 0x90) && inner.readPointer().equals(innerType) &&
       readable(inner.add(0x18).readPointer(), 8) && inner.add(0x18).readPointer().readPointer().equals(contentsType) &&
@@ -38,21 +38,34 @@
     if (!owner || stopped || Date.now() - lastScan < 15000) return;
     lastScan = Date.now();
     // Bounded read-only scan of the observed runtime's allocation area.
-    const prefix = owner.and(ptr('0xffffffff00000000')), found = new Set();
-    let bytes = 0;
+    const prefix = owner.and(ptr('0xffffffff00000000')), segments = [];
+    for (const [id, page] of pages) if (!valid(page.inner)) pages.delete(id);
     for (const range of Process.enumerateRanges({ protection: 'rw-', coalesce: true })) {
-      if (!range.base.and(ptr('0xffffffff00000000')).equals(prefix) || bytes + range.size > 256 * 1024 * 1024) continue;
+      if (!range.base.and(ptr('0xffffffff00000000')).equals(prefix)) continue;
+      // Pointer-sized signatures are aligned. Splitting at 64 MiB boundaries
+      // also lets a single large allocation fit the per-round budget.
+      for (let offset = 0; offset < range.size; offset += 64 * 1024 * 1024) {
+        segments.push({ base: range.base.add(offset), size: Math.min(range.size - offset, 64 * 1024 * 1024) });
+      }
+    }
+    let start = scanCursor ? segments.findIndex(range => range.base.compare(scanCursor) >= 0) : 0;
+    if (start < 0) start = 0;
+    scanCursor = null;
+    let bytes = 0;
+    for (let at = 0; at < segments.length; at++) {
+      const range = segments[(start + at) % segments.length];
+      if (bytes + range.size > 256 * 1024 * 1024) { scanCursor = range.base; break; }
       bytes += range.size;
       try {
         for (const hit of Memory.scanSync(range.base, range.size, innerType.toMatchPattern())) {
           if (pages.size >= 32 || !valid(hit.address)) continue;
-          const id = hit.address.toString(); found.add(id);
+          const id = hit.address.toString();
           if (!pages.has(id)) pages.set(id, { inner: hit.address, due: 0, active: false });
           else if (!pages.get(id).active) pages.get(id).due = 0;
         }
       } catch (_) { failures++; }
     }
-    for (const id of pages.keys()) if (!found.has(id)) pages.delete(id);
+    // A partial scan says nothing about pages in the unvisited segments.
   }
   rpc.exports.pageAck = ack => {
     if (ack && typeof ack.request_id === 'string' && ack.request_id.length <= 100 &&

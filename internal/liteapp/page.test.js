@@ -8,10 +8,10 @@ function environment() {
   const timers = new Map();
   let nextTimer = 0;
   class Element {
-    constructor() { this.style = {}; this.attrs = {}; this.isConnected = true; }
+    constructor() { this.style = {}; this.attrs = {}; this.isConnected = true; this.children = []; }
     setAttribute(k, v) { this.attrs[k] = v; }
-    appendChild(e) { elements.set(e.id, e); }
-    remove() { elements.delete(this.id); this.isConnected = false; }
+    appendChild(e) { this.children.push(e); e.parentElement = this; if (e.id) elements.set(e.id, e); }
+    remove() { elements.delete(this.id); this.isConnected = false; if (this.parentElement) this.parentElement.children = this.parentElement.children.filter(e => e !== this); }
     getBoundingClientRect() { return { left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600 }; }
   }
   const app = new Element(); app._vnode = { children: [] }; elements.set('app', app);
@@ -21,7 +21,7 @@ function environment() {
     document: { visibilityState: 'visible', getElementById: id => elements.get(id), createElement: () => new Element(), body: new Element() },
     setTimeout(fn) { const id = ++nextTimer; timers.set(id, fn); return id; },
     clearTimeout(id) { timers.delete(id); },
-    getComputedStyle() { return { display: 'block', visibility: 'visible' }; }
+    getComputedStyle(element) { return { display: element.style.display || 'block', visibility: element.style.visibility || 'visible' }; }
   };
   vm.runInNewContext(fs.readFileSync(`${__dirname}/page.js`, 'utf8'), { globalThis: window, URL, Map, Set });
   function feed(id, active) {
@@ -32,8 +32,86 @@ function environment() {
     app._vnode.children.push({ component });
     return component;
   }
-  return { window, api: window.__wxChannelLiteAppPage, elements, timers, feed };
+  function card(id, name = 'FinderFeedCard') {
+    const component = feed(id, false); component.type.name = name;
+    component.props = name === 'ProfileFeedPreviewCard' ? { obj: component.props.feed, mask: false } : { feed: component.props.feed };
+    return component;
+  }
+  return { window, api: window.__wxChannelLiteAppPage, elements, timers, feed, card };
 }
+
+const click = element => element.onclick({ isTrusted: true, preventDefault() {}, stopPropagation() {} });
+const row = (env, id) => env.elements.get('wx-liteapp-download-list')?.children.find(element => element.attrs['data-record-id'] === id);
+
+test('profile and collection lists download only the explicitly chosen loaded card', () => {
+  for (const name of ['ProfileFeedPreviewCard', 'FinderFeedCard']) {
+    const env = environment(); env.window.location.pathname = env.window.location.pathname.replace('/home', '/profile');
+    env.card('15049519517188099393', name); const selected = env.card('13912414394506545282', name);
+    env.api.tick([]); const button = env.elements.get('wx-liteapp-download');
+    assert.equal(button.disabled, false); assert.match(button.textContent, /选择视频/);
+    click(button); const item = row(env, '13912414394506545282'); assert.ok(item);
+    click(item);
+    const event = env.api.tick([]).events[0]; assert.equal(event.record_id, '13912414394506545282');
+    assert.equal(JSON.parse(event.raw).objectDesc.description, selected.props.feed?.objectDesc.description || selected.props.obj.objectDesc.description);
+    assert.equal(env.api.tick([]).events.length, 1);
+  }
+});
+
+test('list counts remain stable while scrolling and increase only for newly loaded downloadable cards', () => {
+  const env = environment(), first = env.card('15049519517188099393', 'ProfileFeedPreviewCard');
+  const below = env.card('13912414394506545282', 'ProfileFeedPreviewCard');
+  below.subTree.el.getBoundingClientRect = () => ({ left: 0, right: 200, top: 1200, bottom: 1400, width: 200, height: 200 });
+  env.api.tick([]); const button = env.elements.get('wx-liteapp-download'); assert.match(button.textContent, /（2）/);
+  first.subTree.el.getBoundingClientRect = () => ({ left: 0, right: 200, top: -300, bottom: -100, width: 200, height: 200 });
+  env.api.tick([]); assert.match(button.textContent, /（2）/);
+  click(button); click(row(env, '13912414394506545282'));
+  const event = env.api.tick([]).events[0]; assert.equal(event.record_id, '13912414394506545282');
+  env.api.tick([{request_id:event.request_id,state:'completed'}]);
+  env.card('15047332344195321148', 'ProfileFeedPreviewCard');
+  const hidden = env.card('15057427781354331079', 'ProfileFeedPreviewCard'); hidden.subTree.el.style.display = 'none';
+  const image = env.card('15057476606392475199', 'ProfileFeedPreviewCard'); image.props.obj.objectDesc.mediaType = 2;
+  env.api.tick([]); assert.match(button.textContent, /（3）/);
+});
+
+test('stale list controls cannot download reused, hidden, detached, masked or previous-page cards', () => {
+  for (const mode of ['reused', 'hidden', 'detached', 'masked', 'route', 'synthetic']) {
+    const env = environment(), card = env.card('15049519517188099393', 'ProfileFeedPreviewCard');
+    env.api.tick([]); click(env.elements.get('wx-liteapp-download')); const item = row(env, card.props.obj.id); assert.ok(item);
+    if (mode === 'reused') card.props.obj = { ...card.props.obj, id: '13912414394506545282' };
+    if (mode === 'hidden') env.window.document.visibilityState = 'hidden';
+    if (mode === 'detached') card.subTree.el.isConnected = false;
+    if (mode === 'masked') card.props.mask = true;
+    if (mode === 'route') env.window.location.pathname += '/changed';
+    item.onclick({ isTrusted: mode !== 'synthetic', preventDefault() {}, stopPropagation() {} });
+    assert.equal(env.api.tick([]).events.length, 0, mode);
+  }
+});
+
+test('an active player takes priority over list cards; ambiguity never becomes a list download', () => {
+  const env = environment(); const active = env.feed('15049519517188099393', true); env.card('13912414394506545282');
+  env.api.tick([]); click(env.elements.get('wx-liteapp-download'));
+  const event = env.api.tick([]).events[0]; assert.equal(event.record_id, active.props.feed.id);
+  assert.equal(env.elements.has('wx-liteapp-download-list'), false);
+  const other = environment(); other.feed('15049519517188099393', true); other.feed('13912414394506545282', true); other.card('15047332344195321148');
+  other.api.tick([]); assert.equal(other.elements.get('wx-liteapp-download').disabled, true);
+});
+
+test('a previous video completion never marks the newly selected video as downloaded', () => {
+  const env = environment(), old = env.feed('15049519517188099393', true), next = env.feed('13912414394506545282', false);
+  env.api.tick([]); click(env.elements.get('wx-liteapp-download')); const event = env.api.tick([]).events[0];
+  old.props.active = false; next.props.active = true; env.api.tick([]);
+  env.api.tick([{request_id:event.request_id,state:'completed'}]);
+  assert.doesNotMatch(env.elements.get('wx-liteapp-download').textContent, /已下载/);
+});
+
+test('ordinary-video controls never mount on live or unrelated Finder pages', () => {
+  for (const path of ['/live', '/liveReplay', '/account/follow']) {
+    const env = environment(); env.window.location.pathname = env.window.location.pathname.replace('/home', path);
+    env.feed('15049519517188099393', true);
+    assert.equal(env.api.tick([]).mounted, false, path);
+    assert.equal(env.elements.has('wx-liteapp-download'), false);
+  }
+});
 
 test('click selects the active component now, preserving uint64 strings', () => {
   const env = environment();
