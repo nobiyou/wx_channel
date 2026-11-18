@@ -146,6 +146,20 @@ type Store struct {
 
 func NewStore() *Store { return &Store{repo: database.NewBrowseHistoryRepository()} }
 
+// PrepareDownload admits only the exact feed captured by a page click. It never
+// chooses an item from the last API response or from the preloaded browse list.
+func (s *Store) PrepareDownload(id, raw string, observed time.Time) error {
+	if id == "" || len(raw) > 65536 {
+		return errors.New("invalid LiteApp page selection")
+	}
+	records, err := DecodeResponse(raw, observed)
+	if err != nil || len(records) != 1 || records[0].ID != id {
+		return errors.New("LiteApp page selection does not match its video")
+	}
+	_, err = s.Accept(raw, observed)
+	return err
+}
+
 func (s *Store) Accept(raw string, observed time.Time) (int, error) {
 	if database.GetDB() == nil {
 		return 0, errors.New("LiteApp browse database is unavailable")

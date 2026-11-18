@@ -38,6 +38,7 @@ def main():
     sys.stdout.reconfigure(encoding='utf-8')
     parser = argparse.ArgumentParser()
     parser.add_argument('--frida-dir', required=True)
+    parser.add_argument('--page-buttons', action='store_true')
     args = parser.parse_args()
     sys.path.insert(0, str(pathlib.Path(args.frida_dir).resolve()))
     try:
@@ -48,15 +49,26 @@ def main():
         emit({'kind': 'dependency_unavailable'})
         return 2
     stop = threading.Event()
+    controls = queue.Queue(maxsize=64)
 
     def stdin_control():
         # EOF also means the parent exited. Detach rather than leave an agent.
-        sys.stdin.readline()
+        for line in sys.stdin:
+            if line.strip() == 'stop':
+                break
+            try:
+                controls.put_nowait(json.loads(line))
+            except Exception:
+                stop.set()
+                return
         stop.set()
 
     threading.Thread(target=stdin_control, daemon=True).start()
     device = frida.get_local_device()
     source = pathlib.Path(__file__).with_name('native.js').read_text(encoding='utf-8')
+    if args.page_buttons:
+        source += '\nconst liteappPageSource = ' + json.dumps(pathlib.Path(__file__).with_name('page.js').read_text(encoding='utf-8')) + ';\n'
+        source += pathlib.Path(__file__).with_name('native_pages.js').read_text(encoding='utf-8')
     events = queue.Queue(maxsize=32)
     blocked = set()
     attempts = {}
@@ -101,7 +113,7 @@ def main():
             def message(value, unused, session_overflow=overflow, session_detached=detached):
                 if value.get('type') == 'send':
                     payload = value.get('payload', {})
-                    if payload.get('kind') not in ('response', 'ready', 'health'):
+                    if payload.get('kind') not in ('response', 'ready', 'health', 'page_health', 'page_download'):
                         return
                 else:
                     payload = {'kind': 'agent_error'}
@@ -116,6 +128,11 @@ def main():
             script.on('message', message)
             script.load()
             while not stop.is_set() and not detached.is_set():
+                if args.page_buttons:
+                    try:
+                        script.exports_sync.page_ack(controls.get_nowait())
+                    except queue.Empty:
+                        pass
                 try:
                     emit(events.get(timeout=0.25))
                 except queue.Empty:
@@ -130,6 +147,13 @@ def main():
             if 'pid' in locals() and attempts.get(pid, 0) >= 3:
                 blocked.add(pid)
         finally:
+            if script is not None and args.page_buttons:
+                try:
+                    script.exports_sync.stop_pages()
+                    # Best-effort immediate cleanup; each page also has a 7s lease.
+                    threading.Event().wait(1)
+                except Exception:
+                    pass
             for agent in (script, identity_script):
                 if agent is not None:
                     try:

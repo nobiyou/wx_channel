@@ -22,6 +22,18 @@ var helperSource []byte
 //go:embed native.js
 var agentSource []byte
 
+//go:embed page.js
+var pageSource []byte
+
+//go:embed native_pages.js
+var pageAgentSource []byte
+
+type PageDownload struct {
+	RequestID string `json:"request_id"`
+	RecordID  string `json:"record_id"`
+	Raw       string `json:"raw"`
+}
+
 type Options struct {
 	Python   string
 	FridaDir string
@@ -29,19 +41,31 @@ type Options struct {
 
 // Status contains no raw responses, URLs, tokens, keys, or current-video claim.
 type Status struct {
-	State         string `json:"state"`
-	PID           int    `json:"pid,omitempty"`
-	Responses     int    `json:"responses"`
-	Records       int    `json:"records"`
-	LastCaptureAt string `json:"last_capture_at,omitempty"`
-	ReadFailures  int    `json:"read_failures"`
+	State            string `json:"state"`
+	PID              int    `json:"pid,omitempty"`
+	Responses        int    `json:"responses"`
+	Records          int    `json:"records"`
+	LastCaptureAt    string `json:"last_capture_at,omitempty"`
+	ReadFailures     int    `json:"read_failures"`
+	PageButtons      int    `json:"page_buttons"`
+	PageCandidates   int    `json:"page_candidates"`
+	PageExecutions   int    `json:"page_executions"`
+	PageReadFailures int    `json:"page_read_failures"`
 }
 
 type Bridge struct {
-	options Options
-	accept  func(string, time.Time) (int, error)
-	mu      sync.RWMutex
-	status  Status
+	options     Options
+	accept      func(string, time.Time) (int, error)
+	mu          sync.RWMutex
+	status      Status
+	download    func(context.Context, PageDownload) error
+	pageRequest func(PageDownload)
+}
+
+// SetPageDownloader enables page controls only when the app owns a downloader.
+// Call before Run; no extra HTTP endpoint, credentials or global setting is used.
+func (b *Bridge) SetPageDownloader(download func(context.Context, PageDownload) error) {
+	b.download = download
 }
 
 func New(options Options, accept func(string, time.Time) (int, error)) *Bridge {
@@ -52,8 +76,15 @@ func New(options Options, accept func(string, time.Time) (int, error)) *Bridge {
 	return &Bridge{options: options, accept: accept, status: Status{State: state}}
 }
 
-func (b *Bridge) Snapshot() Status   { b.mu.RLock(); defer b.mu.RUnlock(); return b.status }
-func (b *Bridge) state(state string) { b.mu.Lock(); b.status.State = state; b.mu.Unlock() }
+func (b *Bridge) Snapshot() Status { b.mu.RLock(); defer b.mu.RUnlock(); return b.status }
+func (b *Bridge) state(state string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.status.State = state
+	if state != "ready" {
+		b.status.PageButtons = 0
+	}
+}
 
 // Run owns the child and agents until shutdown. Explicit executable/dependency
 // paths avoid silently installing or depending on a developer's cache directory.
@@ -81,13 +112,16 @@ func (b *Bridge) Run(ctx context.Context) error {
 		return errors.New("create LiteApp helper directory failed")
 	}
 	defer os.RemoveAll(dir)
-	for name, data := range map[string][]byte{"capture.py": helperSource, "native.js": agentSource} {
+	for name, data := range map[string][]byte{"capture.py": helperSource, "native.js": agentSource, "page.js": pageSource, "native_pages.js": pageAgentSource} {
 		if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
 			b.state("helper_failed")
 			return errors.New("write LiteApp helper failed")
 		}
 	}
 	cmd := exec.Command(b.options.Python, "-u", filepath.Join(dir, "capture.py"), "--frida-dir", b.options.FridaDir)
+	if b.download != nil {
+		cmd.Args = append(cmd.Args, "--page-buttons")
+	}
 	hideWindow(cmd)
 	cmd.Stderr = io.Discard // Never forward a Frida exception containing raw values.
 	input, err := cmd.StdinPipe()
@@ -105,10 +139,20 @@ func (b *Bridge) Run(ctx context.Context) error {
 		return errors.New("start LiteApp helper failed")
 	}
 	var stopOnce sync.Once
-	stop := func() { stopOnce.Do(func() { input.Write([]byte("stop\n")); input.Close() }) }
+	var inputMu sync.Mutex
+	stop := func() {
+		stopOnce.Do(func() { inputMu.Lock(); defer inputMu.Unlock(); input.Write([]byte("stop\n")); input.Close() })
+	}
 	processDone := make(chan struct{})
 	stopCtx, requestStop := context.WithCancel(ctx)
 	defer requestStop()
+	downloads := newPageDownloads(stopCtx, b.download, func(id, state string) {
+		body, _ := json.Marshal(map[string]string{"request_id": id, "state": state})
+		inputMu.Lock()
+		defer inputMu.Unlock()
+		input.Write(append(body, '\n'))
+	})
+	b.pageRequest = downloads.accept
 	stopWatchDone := make(chan struct{})
 	go func() {
 		defer close(stopWatchDone)
@@ -128,6 +172,7 @@ func (b *Bridge) Run(ctx context.Context) error {
 	}()
 	readErr := b.consume(output)
 	requestStop()
+	downloads.wg.Wait()
 	waitErr := cmd.Wait()
 	close(processDone)
 	<-stopWatchDone
@@ -156,6 +201,11 @@ func (b *Bridge) consume(input io.Reader) error {
 			Raw          string `json:"raw"`
 			ObservedAt   string `json:"observed_at"`
 			ReadFailures int    `json:"read_failures"`
+			Mounted      int    `json:"mounted"`
+			RequestID    string `json:"request_id"`
+			RecordID     string `json:"record_id"`
+			Candidates   int    `json:"candidates"`
+			Executions   int    `json:"executions"`
 		}
 		if json.Unmarshal(scanner.Bytes(), &event) != nil {
 			return errors.New("invalid LiteApp helper protocol")
@@ -178,13 +228,30 @@ func (b *Bridge) consume(input io.Reader) error {
 			b.mu.Unlock()
 			continue
 		}
+		if event.Kind == "page_download" {
+			if event.RequestID == "" || len(event.RequestID) > 100 || event.RecordID == "" || len(event.RecordID) > 32 || len(event.Raw) > 65536 {
+				return errors.New("invalid LiteApp page request")
+			}
+			if b.pageRequest != nil {
+				b.pageRequest(PageDownload{RequestID: event.RequestID, RecordID: event.RecordID, Raw: event.Raw})
+			}
+			continue
+		}
 		b.mu.Lock()
 		switch event.Kind {
 		case "starting", "waiting_process", "waiting_restart", "attaching", "ready", "detached", "unsupported_runtime", "attach_failed", "dependency_unavailable", "agent_error", "helper_failed", "capture_overflow", "stopped":
 			b.status.State = event.Kind
 			b.status.PID = event.PID
+			if event.Kind != "ready" {
+				b.status.PageButtons = 0
+			}
 		case "health":
 			b.status.ReadFailures = event.ReadFailures
+		case "page_health":
+			b.status.PageButtons = event.Mounted
+			b.status.PageCandidates = event.Candidates
+			b.status.PageExecutions = event.Executions
+			b.status.PageReadFailures = event.ReadFailures
 		default:
 			b.mu.Unlock()
 			return errors.New("unknown LiteApp helper event")
