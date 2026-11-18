@@ -1,0 +1,179 @@
+// Package liteapp adapts verified native Finder API responses to the assistant's
+// existing browse/download records. A response may include preloaded videos;
+// it provides no assertion about the currently playing video.
+package liteapp
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"wx_channel/internal/database"
+	"wx_channel/internal/utils"
+)
+
+const PageURL = "https://liteapp.weixin.qq.com/a/finder/wxalite28e098851253e34f4777f7ca024236fd"
+const maxResponseBytes = 2 << 20
+
+// DecodeResponse preserves JSON integers, including uint64 IDs and decode keys.
+// Only complete downloadable videos are admitted; the raw response is discarded.
+func DecodeResponse(raw string, observed time.Time) ([]*database.BrowseRecord, error) {
+	if len(raw) > maxResponseBytes {
+		return nil, errors.New("LiteApp response exceeds size limit")
+	}
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	decoder.UseNumber()
+	var value any
+	if err := decoder.Decode(&value); err != nil {
+		return nil, errors.New("invalid LiteApp response JSON")
+	}
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
+		return nil, errors.New("unexpected trailing LiteApp response data")
+	}
+	records := make([]*database.BrowseRecord, 0)
+	seen := make(map[string]bool)
+	nodes := 0
+	var visit func(any, int)
+	visit = func(value any, depth int) {
+		nodes++
+		if nodes > 10000 || depth > 12 || len(records) >= 200 {
+			return
+		}
+		switch v := value.(type) {
+		case []any:
+			for _, child := range v {
+				visit(child, depth+1)
+			}
+		case map[string]any:
+			if record := decodeFeed(v, observed); record != nil && !seen[record.ID] {
+				seen[record.ID] = true
+				records = append(records, record)
+			}
+			for _, child := range v {
+				if _, ok := child.(string); !ok {
+					visit(child, depth+1)
+				}
+			}
+		}
+	}
+	visit(value, 0)
+	return records, nil
+}
+
+func first(m map[string]any, keys ...string) any {
+	for _, key := range keys {
+		if v, ok := m[key]; ok && v != nil {
+			return v
+		}
+	}
+	return nil
+}
+
+func textValue(value any) string {
+	switch v := value.(type) {
+	case string:
+		return v
+	case json.Number:
+		return v.String()
+	}
+	return ""
+}
+
+func number(value any) int64 {
+	switch v := value.(type) {
+	case json.Number:
+		n, _ := v.Int64()
+		return n
+	}
+	return 0
+}
+
+func decodeFeed(feed map[string]any, observed time.Time) *database.BrowseRecord {
+	desc, _ := first(feed, "object_desc", "objectDesc").(map[string]any)
+	contact, _ := feed["contact"].(map[string]any)
+	id := textValue(feed["id"])
+	if desc == nil || contact == nil || id == "" || len(id) > 200 || number(first(desc, "media_type", "mediaType")) != 4 {
+		return nil
+	}
+	media, _ := desc["media"].([]any)
+	for _, item := range media {
+		part, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		mediaURL := utils.JoinURLToken(textValue(part["url"]), textValue(first(part, "url_token", "urlToken")))
+		parsed, err := url.Parse(mediaURL)
+		if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Hostname() == "" || parsed.User != nil {
+			continue
+		}
+		resolution := ""
+		width, height := number(part["width"]), number(part["height"])
+		if width > 0 && height > 0 {
+			resolution = fmt.Sprintf("%dx%d", width, height)
+		}
+		metrics := map[string]any{}
+		for _, pair := range [][3]string{{"likeCount", "like_count", "likeCount"}, {"commentCount", "comment_count", "commentCount"}, {"favCount", "fav_count", "favCount"}, {"forwardCount", "forward_count", "forwardCount"}} {
+			metrics[pair[0]] = first(feed, pair[1], pair[2])
+		}
+		return &database.BrowseRecord{
+			ID: id, Title: textValue(desc["description"]), Author: textValue(contact["nickname"]),
+			AuthorID: textValue(first(contact, "username", "user_name")),
+			// The console and legacy capture use milliseconds; native play_len is seconds.
+			Duration: number(first(part, "video_play_len", "videoPlayLen")) * 1000, Size: number(first(part, "file_size", "fileSize", "cdn_file_size", "cdnFileSize")),
+			Resolution: resolution, CoverURL: textValue(first(part, "thumb_url", "thumbUrl", "cover_url", "coverUrl")),
+			VideoURL: mediaURL, DecryptKey: textValue(first(part, "decode_key", "decodeKey")),
+			BrowseTime: observed, PageURL: PageURL,
+			LikeCount: number(metrics["likeCount"]), CommentCount: number(metrics["commentCount"]),
+			FavCount: number(metrics["favCount"]), ForwardCount: number(metrics["forwardCount"]),
+			MetricsSnapshot: database.CaptureVideoMetrics(metrics, "wechat_api", observed),
+		}
+	}
+	return nil
+}
+
+// Store serializes capture writes and uses the same repository the console and
+// download APIs already read. It does not create a second video database.
+type Store struct {
+	mu   sync.Mutex
+	repo *database.BrowseHistoryRepository
+}
+
+func NewStore() *Store { return &Store{repo: database.NewBrowseHistoryRepository()} }
+
+func (s *Store) Accept(raw string, observed time.Time) (int, error) {
+	if database.GetDB() == nil {
+		return 0, errors.New("LiteApp browse database is unavailable")
+	}
+	records, err := DecodeResponse(raw, observed)
+	if err != nil {
+		return 0, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, record := range records {
+		existing, err := s.repo.GetByID(record.ID)
+		if err != nil {
+			return i, errors.New("read LiteApp browse record failed")
+		}
+		if existing != nil {
+			record.CreatedAt = existing.CreatedAt
+			record.BrowseTime = existing.BrowseTime
+			if record.DecryptKey == "" {
+				record.DecryptKey = existing.DecryptKey
+			}
+			err = s.repo.Update(record)
+		} else {
+			err = s.repo.Create(record)
+		}
+		if err != nil {
+			return i, errors.New("save LiteApp browse record failed")
+		}
+	}
+	return len(records), nil
+}

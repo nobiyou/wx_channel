@@ -1,0 +1,198 @@
+package liteapp
+
+import (
+	"bufio"
+	"context"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"sync"
+	"time"
+)
+
+//go:embed capture.py
+var helperSource []byte
+
+//go:embed native.js
+var agentSource []byte
+
+type Options struct {
+	Python   string
+	FridaDir string
+}
+
+// Status contains no raw responses, URLs, tokens, keys, or current-video claim.
+type Status struct {
+	State         string `json:"state"`
+	PID           int    `json:"pid,omitempty"`
+	Responses     int    `json:"responses"`
+	Records       int    `json:"records"`
+	LastCaptureAt string `json:"last_capture_at,omitempty"`
+	ReadFailures  int    `json:"read_failures"`
+}
+
+type Bridge struct {
+	options Options
+	accept  func(string, time.Time) (int, error)
+	mu      sync.RWMutex
+	status  Status
+}
+
+func New(options Options, accept func(string, time.Time) (int, error)) *Bridge {
+	state := "disabled"
+	if options.Python != "" {
+		state = "starting"
+	}
+	return &Bridge{options: options, accept: accept, status: Status{State: state}}
+}
+
+func (b *Bridge) Snapshot() Status   { b.mu.RLock(); defer b.mu.RUnlock(); return b.status }
+func (b *Bridge) state(state string) { b.mu.Lock(); b.status.State = state; b.mu.Unlock() }
+
+// Run owns the child and agents until shutdown. Explicit executable/dependency
+// paths avoid silently installing or depending on a developer's cache directory.
+func (b *Bridge) Run(ctx context.Context) error {
+	if b.options.Python == "" {
+		return nil
+	}
+	if runtime.GOOS != "windows" {
+		b.state("unsupported_platform")
+		return errors.New("LiteApp capture requires Windows")
+	}
+	for _, path := range []string{b.options.Python, b.options.FridaDir} {
+		if !filepath.IsAbs(path) {
+			b.state("invalid_options")
+			return errors.New("LiteApp capture requires absolute Python and Frida paths")
+		}
+		if _, err := os.Stat(path); err != nil {
+			b.state("invalid_options")
+			return errors.New("LiteApp capture runtime path is unavailable")
+		}
+	}
+	dir, err := os.MkdirTemp("", "wx-channel-liteapp-*")
+	if err != nil {
+		b.state("helper_failed")
+		return errors.New("create LiteApp helper directory failed")
+	}
+	defer os.RemoveAll(dir)
+	for name, data := range map[string][]byte{"capture.py": helperSource, "native.js": agentSource} {
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
+			b.state("helper_failed")
+			return errors.New("write LiteApp helper failed")
+		}
+	}
+	cmd := exec.Command(b.options.Python, "-u", filepath.Join(dir, "capture.py"), "--frida-dir", b.options.FridaDir)
+	hideWindow(cmd)
+	cmd.Stderr = io.Discard // Never forward a Frida exception containing raw values.
+	input, err := cmd.StdinPipe()
+	if err != nil {
+		b.state("helper_failed")
+		return errors.New("open LiteApp control pipe failed")
+	}
+	output, err := cmd.StdoutPipe()
+	if err != nil {
+		b.state("helper_failed")
+		return errors.New("open LiteApp response pipe failed")
+	}
+	if err := cmd.Start(); err != nil {
+		b.state("helper_failed")
+		return errors.New("start LiteApp helper failed")
+	}
+	var stopOnce sync.Once
+	stop := func() { stopOnce.Do(func() { input.Write([]byte("stop\n")); input.Close() }) }
+	processDone := make(chan struct{})
+	stopCtx, requestStop := context.WithCancel(ctx)
+	defer requestStop()
+	stopWatchDone := make(chan struct{})
+	go func() {
+		defer close(stopWatchDone)
+		select {
+		case <-stopCtx.Done():
+		case <-processDone:
+			return
+		}
+		stop()
+		timer := time.NewTimer(15 * time.Second)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+			cmd.Process.Kill()
+		case <-processDone:
+		}
+	}()
+	readErr := b.consume(output)
+	requestStop()
+	waitErr := cmd.Wait()
+	close(processDone)
+	<-stopWatchDone
+	if ctx.Err() != nil {
+		b.state("stopped")
+		return nil
+	}
+	if readErr != nil {
+		b.state("capture_failed")
+		return readErr
+	}
+	if waitErr != nil {
+		return fmt.Errorf("LiteApp helper exited: %s", b.Snapshot().State)
+	}
+	b.state("stopped")
+	return nil
+}
+
+func (b *Bridge) consume(input io.Reader) error {
+	scanner := bufio.NewScanner(input)
+	scanner.Buffer(make([]byte, 64<<10), 16<<20)
+	for scanner.Scan() {
+		var event struct {
+			Kind         string `json:"kind"`
+			PID          int    `json:"pid"`
+			Raw          string `json:"raw"`
+			ObservedAt   string `json:"observed_at"`
+			ReadFailures int    `json:"read_failures"`
+		}
+		if json.Unmarshal(scanner.Bytes(), &event) != nil {
+			return errors.New("invalid LiteApp helper protocol")
+		}
+		if event.Kind == "response" {
+			stamp, err := time.Parse(time.RFC3339Nano, event.ObservedAt)
+			if err != nil || stamp.IsZero() || stamp.After(time.Now().Add(time.Minute)) || len(event.Raw) > maxResponseBytes {
+				return errors.New("invalid LiteApp response envelope")
+			}
+			count, err := b.accept(event.Raw, stamp)
+			if err != nil {
+				return errors.New("LiteApp response could not be saved")
+			}
+			b.mu.Lock()
+			b.status.Responses++
+			b.status.Records += count
+			if count > 0 {
+				b.status.LastCaptureAt = stamp.UTC().Format(time.RFC3339Nano)
+			}
+			b.mu.Unlock()
+			continue
+		}
+		b.mu.Lock()
+		switch event.Kind {
+		case "starting", "waiting_process", "waiting_restart", "attaching", "ready", "detached", "unsupported_runtime", "attach_failed", "dependency_unavailable", "agent_error", "helper_failed", "capture_overflow", "stopped":
+			b.status.State = event.Kind
+			b.status.PID = event.PID
+		case "health":
+			b.status.ReadFailures = event.ReadFailures
+		default:
+			b.mu.Unlock()
+			return errors.New("unknown LiteApp helper event")
+		}
+		b.mu.Unlock()
+	}
+	if scanner.Err() != nil {
+		return errors.New("LiteApp helper response pipe failed")
+	}
+	return nil
+}

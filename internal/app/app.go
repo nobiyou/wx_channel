@@ -27,6 +27,7 @@ import (
 	"wx_channel/internal/database"
 	"wx_channel/internal/handlers"
 	"wx_channel/internal/lifecycle"
+	"wx_channel/internal/liteapp"
 	mcpserver "wx_channel/internal/mcp"
 	"wx_channel/internal/officialaccount"
 	"wx_channel/internal/router"
@@ -46,6 +47,7 @@ type App struct {
 	Port           int
 	CurrentPageURL string
 	LogInitMsg     string
+	LiteAppOptions liteapp.Options
 
 	// 管理器
 	FileManager *storage.FileManager
@@ -167,6 +169,7 @@ func (app *App) Run() {
 	done := make(chan struct{})
 	lifecycleCtx, lifecycleCancel := context.WithCancel(context.Background())
 	defer lifecycleCancel()
+	defer database.Close()
 	signalChan := make(chan os.Signal, 1)
 	signal.Notify(signalChan, syscall.SIGINT, syscall.SIGTERM)
 	go func() {
@@ -174,7 +177,6 @@ func (app *App) Run() {
 		color.Red("\n正在关闭服务...%v\n\n", sig)
 		utils.LogSystemShutdown(fmt.Sprintf("收到信号: %v", sig))
 		lifecycleCancel()
-		database.Close()
 		if os_env == "darwin" {
 			proxy.DisableProxyInMacOS(proxy.ProxySettings{
 				Device:   "",
@@ -232,6 +234,8 @@ func (app *App) Run() {
 
 	// 初始化新的 API 路由器
 	app.RuntimeDiagnostics = api.NewRuntimeDiagnostics(app.Cfg)
+	stopNativeCapture := app.startNativeCapture(lifecycleCtx)
+	defer stopNativeCapture()
 	app.Lifecycle = lifecycle.NewDefaultManagerWithAutoOpen(app.WSHub, app.Cfg.AutoOpenChannels)
 	app.RuntimeDiagnostics.SetLifecycleProvider(app.Lifecycle.Snapshot)
 	if app.Cfg.MCPEnabled {

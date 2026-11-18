@@ -5,15 +5,17 @@ import (
 	"os"
 	"wx_channel/internal/app"
 	"wx_channel/internal/config"
+	"wx_channel/internal/liteapp"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
 
 var (
-	cfgFile string
-	port    int
-	dev     string
+	cfgFile        string
+	port           int
+	dev            string
+	liteAppOptions liteapp.Options
 )
 
 var rootCmd = &cobra.Command{
@@ -29,6 +31,7 @@ var rootCmd = &cobra.Command{
 
 		// 创建并运行应用
 		application := app.NewApp(cfg)
+		application.LiteAppOptions = liteAppOptions
 		application.Run()
 	},
 }
@@ -50,6 +53,9 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(&cfgFile, "config", "", "config file (default is $HOME/.wx_channel/config.yaml)")
 	rootCmd.PersistentFlags().IntVarP(&port, "port", "p", 0, "Proxy server network port")
 	rootCmd.PersistentFlags().StringVarP(&dev, "dev", "d", "", "Proxy server network device")
+	rootCmd.Flags().StringVar(&liteAppOptions.Python, "liteapp-python", "", "启用 LiteApp 采集：Python 可执行文件绝对路径（需 Frida 17.23.2）")
+	rootCmd.Flags().StringVar(&liteAppOptions.FridaDir, "liteapp-frida-dir", "", "LiteApp 采集使用的隔离 Frida 目录绝对路径")
+	rootCmd.MarkFlagsRequiredTogether("liteapp-python", "liteapp-frida-dir")
 
 	// 绑定标志到 viper
 	_ = viper.BindPFlag("port", rootCmd.PersistentFlags().Lookup("port"))

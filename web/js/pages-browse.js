@@ -24,6 +24,7 @@ async function loadBrowseHistory() {
     }
 
     try {
+        loadNativeCaptureStatus();
         const params = {
             page: browseState.currentPage,
             pageSize: browseState.pageSize
@@ -51,6 +52,30 @@ async function loadBrowseHistory() {
     } catch (e) {
         console.error('Failed to load browse history:', e);
         renderBrowseEmptyState('加载失败: ' + e.message);
+    }
+}
+
+async function loadNativeCaptureStatus() {
+    const element = document.getElementById('nativeCaptureStatus');
+    if (!element) return;
+    try {
+        const result = await ApiClient.request('GET', '/channels/status');
+        const capture = result?.data?.runtime?.native_capture;
+        element.hidden = !capture || capture.state === 'disabled';
+        if (element.hidden) return;
+        const states = {
+            starting: '正在启动', attaching: '正在连接微信', ready: '已连接微信',
+            waiting_process: '等待打开微信视频号', waiting_restart: '等待微信进程重启后重试',
+            unsupported_runtime: '当前微信版本暂不支持', unsupported_platform: '当前系统暂不支持',
+            dependency_unavailable: '采集组件不可用，请检查启动参数', invalid_options: '采集组件路径不可用',
+            attach_failed: '连接微信失败', agent_error: '采集出现异常', detached: '微信连接已断开',
+            helper_failed: '采集进程启动失败', capture_failed: '视频数据保存失败',
+            capture_overflow: '采集繁忙，已暂停；请重启微信视频号后重试', stopped: '已停止'
+        };
+        element.textContent = `LiteApp 采集：${states[capture.state] || '采集状态未知'}；累计接收 ${capture.records || 0} 条视频记录。列表可能包含预加载内容，请按标题和作者选择下载，刷新可更新列表。`;
+    } catch (_) {
+        element.hidden = false;
+        element.textContent = 'LiteApp 采集状态暂时无法读取，请刷新重试。';
     }
 }
 
@@ -84,6 +109,9 @@ function renderBrowseTable() {
 
         // 构建视频信息摘要（更简洁的样式）
         const metaItems = [];
+        if (record.pageUrl?.startsWith('https://liteapp.weixin.qq.com/a/finder/')) {
+            metaItems.push('<span class="meta-item" title="来自视频接口返回，可能包含预加载内容">LiteApp 接口采集</span>');
+        }
         if (record.author) {
             metaItems.push(`<span class="meta-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>${escapeHtml(record.author)}</span>`);
         }

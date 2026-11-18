@@ -9,6 +9,7 @@ import (
 
 	"wx_channel/internal/config"
 	"wx_channel/internal/lifecycle"
+	"wx_channel/internal/liteapp"
 	"wx_channel/pkg/certificate"
 )
 
@@ -24,14 +25,16 @@ type RuntimeDiagnostics struct {
 	certificateRefreshing bool
 	checkCertificate      func(string) (bool, error)
 	lifecycleProvider     func() lifecycle.Status
+	nativeCaptureProvider func() liteapp.Status
 }
 
 type RuntimeDiagnosticsSnapshot struct {
-	Proxy       RuntimeProxyStatus       `json:"proxy"`
-	Certificate RuntimeCertificateStatus `json:"certificate"`
-	Injection   RuntimeInjectionStatus   `json:"injection"`
-	Features    RuntimeFeatureStatus     `json:"features"`
-	Lifecycle   lifecycle.Status         `json:"lifecycle"`
+	Proxy         RuntimeProxyStatus       `json:"proxy"`
+	Certificate   RuntimeCertificateStatus `json:"certificate"`
+	Injection     RuntimeInjectionStatus   `json:"injection"`
+	Features      RuntimeFeatureStatus     `json:"features"`
+	Lifecycle     lifecycle.Status         `json:"lifecycle"`
+	NativeCapture liteapp.Status           `json:"native_capture"`
 }
 
 type RuntimeProxyStatus struct {
@@ -105,6 +108,15 @@ func (d *RuntimeDiagnostics) SetLifecycleProvider(provider func() lifecycle.Stat
 	d.mu.Unlock()
 }
 
+func (d *RuntimeDiagnostics) SetNativeCaptureProvider(provider func() liteapp.Status) {
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	d.nativeCaptureProvider = provider
+	d.mu.Unlock()
+}
+
 func (d *RuntimeDiagnostics) Snapshot() RuntimeDiagnosticsSnapshot {
 	var cfg *config.Config
 	if d != nil {
@@ -136,10 +148,12 @@ func (d *RuntimeDiagnostics) Snapshot() RuntimeDiagnosticsSnapshot {
 		TargetProcess: defaultWXClientProcessName,
 	}
 	var lifecycleProvider func() lifecycle.Status
+	var nativeCaptureProvider func() liteapp.Status
 	if d != nil {
 		d.mu.RLock()
 		injection = d.injection
 		lifecycleProvider = d.lifecycleProvider
+		nativeCaptureProvider = d.nativeCaptureProvider
 		d.mu.RUnlock()
 		if injection.TargetProcess == "" {
 			injection.TargetProcess = defaultWXClientProcessName
@@ -147,6 +161,10 @@ func (d *RuntimeDiagnostics) Snapshot() RuntimeDiagnosticsSnapshot {
 	}
 
 	certStatus := d.certificateStatus()
+	nativeStatus := liteapp.Status{State: "disabled"}
+	if nativeCaptureProvider != nil {
+		nativeStatus = nativeCaptureProvider()
+	}
 	lifecycleStatus := lifecycle.Status{State: "disabled"}
 	if lifecycleProvider != nil {
 		if provided := lifecycleProvider(); provided.State != "" {
@@ -162,10 +180,11 @@ func (d *RuntimeDiagnostics) Snapshot() RuntimeDiagnosticsSnapshot {
 			Address: fmt.Sprintf("127.0.0.1:%d", port),
 			APIPort: port + 1,
 		},
-		Certificate: certStatus,
-		Injection:   injection,
-		Features:    features,
-		Lifecycle:   lifecycleStatus,
+		Certificate:   certStatus,
+		Injection:     injection,
+		Features:      features,
+		Lifecycle:     lifecycleStatus,
+		NativeCapture: nativeStatus,
 	}
 }
 
