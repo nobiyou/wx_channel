@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 )
 
 //go:embed page_runtime.js
@@ -35,6 +34,7 @@ type nativeAck struct {
 type nativePage struct {
 	due, searchSeen     time.Time
 	active, searchReady bool
+	commentsReady       bool
 	cancelled           []string
 }
 type nativePageCall struct {
@@ -74,14 +74,14 @@ func (p *nativePages) control(raw []byte, now time.Time) error {
 	}
 	switch value.Kind {
 	case "search_request":
-		if len(p.searches) >= 8 || value.Keyword == "" || utf8.RuneCountInString(value.Keyword) > 100 || (value.Type != 1 && value.Type != 3) || len(value.NextMarker) > 8192 || value.TimeoutMS <= 0 || value.TimeoutMS > 60000 {
+		if len(p.searches) >= 8 || !value.searchCommand.validRequest() || value.TimeoutMS <= 0 || value.TimeoutMS > 60000 {
 			return errors.New("invalid native LiteApp search")
 		}
 		if _, exists := p.searches[value.RequestID]; !exists {
 			p.searches[value.RequestID] = &nativeSearchJob{command: value.searchCommand, deadline: now.Add(time.Duration(value.TimeoutMS) * time.Millisecond)}
 		}
 		for _, page := range p.pages {
-			if page.searchReady {
+			if page.searchReady || page.commentsReady {
 				page.due = time.Time{}
 			}
 		}
@@ -157,8 +157,9 @@ func (p *nativePages) result(raw string, now time.Time) error {
 			Events       []PageDownload `json:"events"`
 			Acknowledged []string       `json:"acknowledged"`
 			Search       struct {
-				Ready     bool `json:"ready"`
-				Responses []struct {
+				Ready         bool `json:"ready"`
+				CommentsReady bool `json:"comments_ready"`
+				Responses     []struct {
 					RequestID string `json:"request_id"`
 					Raw       string `json:"raw"`
 					Error     string `json:"error"`
@@ -179,12 +180,13 @@ func (p *nativePages) result(raw string, now time.Time) error {
 	}
 	if page := p.pages[call.page]; page != nil {
 		page.active, page.searchReady, page.searchSeen = reply.Result.Mounted, reply.Result.Search.Ready, now
+		page.commentsReady = reply.Result.Search.CommentsReady
 		page.due = now.Add(15 * time.Second)
-		if page.active || page.searchReady {
+		if page.active || page.searchReady || page.commentsReady {
 			page.due = now.Add(700 * time.Millisecond)
 		}
 	}
-	if len(reply.Result.Search.Responses) > 8 || len(reply.Result.Events) > 1 || len(reply.Result.Acknowledged) > 64 {
+	if len(reply.Result.Search.Responses) > 8 || len(reply.Result.Events) > 2 || len(reply.Result.Acknowledged) > 64 {
 		return errors.New("native LiteApp result limits exceeded")
 	}
 	for _, response := range reply.Result.Search.Responses {
@@ -256,9 +258,13 @@ func (p *nativePages) tick(now time.Time) error {
 				acks = append(acks, ack)
 			}
 			commands := []searchCommand{}
-			if !p.stopping && page.searchReady && now.Sub(page.searchSeen) < 6*time.Second {
+			if !p.stopping && (page.searchReady || page.commentsReady) && now.Sub(page.searchSeen) < 6*time.Second {
 				for _, job := range p.searches {
-					if job.page == 0 {
+					capable := page.searchReady
+					if job.command.Comments != nil {
+						capable = page.commentsReady
+					}
+					if job.page == 0 && capable {
 						job.page = id
 						command := job.command
 						command.TimeoutMS = max(1, job.deadline.Sub(now).Milliseconds())
@@ -280,7 +286,7 @@ func (p *nativePages) tick(now time.Time) error {
 	}
 	if now.Sub(p.lastHealth) >= time.Second {
 		p.lastHealth = now
-		mounted, ready := 0, 0
+		mounted, ready, commentsReady := 0, 0, 0
 		for _, page := range p.pages {
 			if page.active {
 				mounted++
@@ -288,8 +294,11 @@ func (p *nativePages) tick(now time.Time) error {
 			if !p.stopping && page.searchReady && now.Sub(page.searchSeen) < 6*time.Second {
 				ready++
 			}
+			if !p.stopping && page.commentsReady && now.Sub(page.searchSeen) < 6*time.Second {
+				commentsReady++
+			}
 		}
-		return p.emit(map[string]any{"kind": "page_health", "mounted": mounted, "candidates": len(p.pages), "executions": p.sequence, "read_failures": p.failures, "search_ready": ready})
+		return p.emit(map[string]any{"kind": "page_health", "mounted": mounted, "candidates": len(p.pages), "executions": p.sequence, "read_failures": p.failures, "search_ready": ready, "comments_ready": commentsReady})
 	}
 	return nil
 }

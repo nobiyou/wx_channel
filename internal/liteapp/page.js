@@ -1,11 +1,12 @@
 (function (root) {
   'use strict';
-  const version = 8, key = '__wxChannelLiteAppPage';
+  const version = 9, key = '__wxChannelLiteAppPage';
   if (root[key]?.version === version) return;
   root[key]?.dispose();
   const document = root.document;
   const ui = root.__wxDownloadUI;
   const batch = root.__wxChannelLiteAppBatch;
+  const commentControl = root.__wxChannelCreateCommentControl({selection,pageKey,snapshot});
   let button, label, status, lease, buttonMode, pending = null, pendingRecord, resolveDownload, sequence = 0, events = [], feedback = '', feedbackID = '', pendingPage = '', lastPage = '';
   const instance = Date.now().toString(36) + Math.random().toString(36).slice(2, 12);
   let menu, menuFeed = '', menuPage = '', pendingAction = '';
@@ -77,6 +78,7 @@
       if (feed[name] !== undefined) value[name] = feed[name];
     }
     value.createtime = feed.createtime || feed.createTime || feed.create_time || 0;
+    if (typeof feed.objectNonceId === 'string' && feed.objectNonceId.length <= 512) value.objectNonceId = feed.objectNonceId;
     return JSON.stringify(value);
   }
   function hidePanel() { batch?.dispose(); button?.setAttribute('aria-expanded','false'); }
@@ -178,6 +180,7 @@
     button.style.opacity = button.disabled ? '0.65' : '1';
   }
   function dispose() {
+    commentControl.dispose();
     root.clearTimeout(lease); hideMenu(); hidePanel(); button?.remove(); button = null; buttonMode = undefined; events = []; pending = null;
     resolveDownload?.('cancelled'); resolveDownload = null;
     if (root[key] === api) delete root[key];
@@ -214,7 +217,8 @@
     }
     refresh(); root.clearTimeout(lease); lease = root.setTimeout(dispose, 7000);
     const outgoing = events.slice();
-    return { version, mounted: true, events: outgoing, acknowledged };
+    const comments = commentControl.tick(acknowledgements);
+    return { version, mounted: true, events: [...outgoing,...comments.events], acknowledged: [...acknowledged,...comments.acknowledged] };
   }
   const api = { version, tick, dispose };
   root[key] = api;

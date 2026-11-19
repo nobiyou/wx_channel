@@ -25,7 +25,20 @@ type searchCommand struct {
 	Kind      string `json:"kind"`
 	RequestID string `json:"request_id"`
 	SearchRequest
-	TimeoutMS int64 `json:"timeout_ms,omitempty"`
+	Comments  *CommentListRequest `json:"comments,omitempty"`
+	TimeoutMS int64               `json:"timeout_ms,omitempty"`
+}
+
+func (c searchCommand) validRequest() bool {
+	if c.Comments != nil {
+		return c.Keyword == "" && c.Type == 0 && c.NextMarker == "" && c.Comments.valid()
+	}
+	return c.Keyword != "" && utf8.RuneCountInString(c.Keyword) <= 100 && len(c.NextMarker) <= 8192 && (c.Type == 1 || c.Type == 3)
+}
+
+type pendingPageCall struct {
+	result   chan searchResult
+	comments bool
 }
 
 type searchResult struct {
@@ -33,48 +46,58 @@ type searchResult struct {
 	err error
 }
 type searchCalls struct {
-	mu       sync.Mutex
-	send     func(any) error
-	pages    int
-	seen     time.Time
-	sequence atomic.Uint64
-	pending  map[string]chan searchResult
+	mu           sync.Mutex
+	send         func(any) error
+	pages        int
+	commentPages int
+	seen         time.Time
+	sequence     atomic.Uint64
+	pending      map[string]pendingPageCall
 }
 
 func (s *searchCalls) start(send func(any) error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.send = send
-	s.pending = make(map[string]chan searchResult)
+	s.pending = make(map[string]pendingPageCall)
 }
 
 func (s *searchCalls) stop() {
-	s.health(0)
+	s.health(0, 0)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.send = nil
 }
 
-func (s *searchCalls) health(pages int) {
+func (s *searchCalls) health(pages, commentPages int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.pages, s.seen = pages, time.Now()
-	if pages == 0 {
-		for id, pending := range s.pending {
+	s.commentPages = commentPages
+	for id, pending := range s.pending {
+		if (!pending.comments && pages == 0) || (pending.comments && commentPages == 0) {
 			delete(s.pending, id)
-			pending <- searchResult{err: ErrSearchUnavailable}
+			failure := ErrSearchUnavailable
+			if pending.comments {
+				failure = ErrCommentsUnavailable
+			}
+			pending.result <- searchResult{err: failure}
 		}
 	}
 }
 
-func (s *searchCalls) available() (bool, int) {
+func (s *searchCalls) available(comments bool) (bool, int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	ready := s.send != nil && s.pages > 0 && time.Since(s.seen) < 10*time.Second
+	pages := s.pages
+	if comments {
+		pages = s.commentPages
+	}
+	ready := s.send != nil && pages > 0 && time.Since(s.seen) < 10*time.Second
 	if !ready {
 		return false, 0
 	}
-	return true, s.pages
+	return true, pages
 }
 
 func (s *searchCalls) complete(id, raw, failure string) {
@@ -82,20 +105,27 @@ func (s *searchCalls) complete(id, raw, failure string) {
 	pending := s.pending[id]
 	delete(s.pending, id)
 	s.mu.Unlock()
-	if pending == nil {
+	if pending.result == nil {
 		return
 	}
 	result := searchResult{raw: json.RawMessage(raw)}
 	if failure != "" || len(raw) > maxResponseBytes || !json.Valid([]byte(raw)) {
-		result = searchResult{err: errors.New("LiteApp search request failed")}
+		result = searchResult{err: errors.New("LiteApp page API request failed")}
 	}
-	pending <- result
+	pending.result <- result
 }
 
 func (b *Bridge) Search(ctx context.Context, request SearchRequest, timeout time.Duration) (json.RawMessage, error) {
-	if request.Keyword == "" || utf8.RuneCountInString(request.Keyword) > 100 || len(request.NextMarker) > 8192 || (request.Type != 1 && request.Type != 3) {
+	command := searchCommand{SearchRequest: request}
+	if !command.validRequest() {
 		return nil, errors.New("invalid LiteApp search request")
 	}
+	return b.callPageAPI(ctx, command, timeout)
+}
+
+// Search and comments share the bounded, correlated private pipe. Only these
+// typed read operations are admitted; no arbitrary JavaScript or URL is exposed.
+func (b *Bridge) callPageAPI(ctx context.Context, command searchCommand, timeout time.Duration) (json.RawMessage, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -109,22 +139,26 @@ func (b *Bridge) Search(ctx context.Context, request SearchRequest, timeout time
 	}
 	s := b.search
 	s.mu.Lock()
-	if s.send == nil || s.pages == 0 || time.Since(s.seen) >= 10*time.Second {
+	pages, unavailable := s.pages, ErrSearchUnavailable
+	if command.Comments != nil {
+		pages, unavailable = s.commentPages, ErrCommentsUnavailable
+	}
+	if s.send == nil || pages == 0 || time.Since(s.seen) >= 10*time.Second {
 		s.mu.Unlock()
-		return nil, ErrSearchUnavailable
+		return nil, unavailable
 	}
 	if len(s.pending) >= 8 {
 		s.mu.Unlock()
-		return nil, errors.New("LiteApp search is busy")
+		return nil, errors.New("LiteApp page API is busy")
 	}
 	id := fmt.Sprintf("search-%d", s.sequence.Add(1))
 	pending := make(chan searchResult, 1)
-	s.pending[id] = pending
+	s.pending[id] = pendingPageCall{pending, command.Comments != nil}
 	send := s.send
 	s.mu.Unlock()
 	defer func() { s.mu.Lock(); delete(s.pending, id); s.mu.Unlock() }()
 	deadline, _ := ctx.Deadline()
-	command := searchCommand{Kind: "search_request", RequestID: id, SearchRequest: request, TimeoutMS: time.Until(deadline).Milliseconds()}
+	command.Kind, command.RequestID, command.TimeoutMS = "search_request", id, time.Until(deadline).Milliseconds()
 	if err := send(command); err != nil {
 		return nil, errors.New("LiteApp search control pipe failed")
 	}

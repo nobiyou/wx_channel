@@ -23,18 +23,12 @@ func (app *App) startNativeCapture(parent context.Context) func() {
 	removeSearch := func() {}
 	if app.WSHub != nil {
 		removeSearch = app.WSHub.RegisterLocalClient("native-liteapp", func() websocket.ClientStateBody {
-			return websocket.ClientStateBody{PagePath: "native:liteapp", Href: liteapp.PageURL, APIReady: bridge.Snapshot().SearchReady, APIProbeStatus: "deferred", Methods: map[string]bool{"finderSearch": true}}
+			status := bridge.Snapshot()
+			return websocket.ClientStateBody{PagePath: "native:liteapp", Href: liteapp.PageURL, APIReady: status.SearchReady || status.CommentsReady, APIProbeStatus: "deferred", Methods: map[string]bool{"finderSearch": status.SearchReady, "finderGetCommentList": status.CommentsReady}}
 		}, func(ctx context.Context, key string, body interface{}, timeout time.Duration) (json.RawMessage, error) {
-			if key != "key:channels:contact_list" {
-				return nil, errors.New("unsupported LiteApp API request")
-			}
-			request, err := liteAppSearchRequest(body)
-			if err != nil {
-				return nil, err
-			}
-			raw, err := bridge.Search(ctx, request, timeout)
-			if errors.Is(err, liteapp.ErrSearchUnavailable) {
-				return nil, fmt.Errorf("%w: native LiteApp search unavailable", websocket.ErrNoReadyClient)
+			raw, err := liteAppCall(ctx, bridge, key, body, timeout)
+			if errors.Is(err, liteapp.ErrSearchUnavailable) || errors.Is(err, liteapp.ErrCommentsUnavailable) {
+				return nil, fmt.Errorf("%w: native LiteApp API unavailable", websocket.ErrNoReadyClient)
 			}
 			return json.RawMessage(raw), err
 		})
@@ -42,6 +36,9 @@ func (app *App) startNativeCapture(parent context.Context) func() {
 	if downloadsDir, err := app.Cfg.GetResolvedDownloadsDir(); err == nil {
 		downloader := mcpserver.NewLocalVideoDownloader(mcpserver.VideoDownloaderDependencies{Config: app.Cfg, DownloadsDir: downloadsDir, Engine: app.GopeedService})
 		bridge.SetPageDownloader(func(ctx context.Context, request liteapp.PageDownload) error {
+			if request.Action == "comments" {
+				return app.exportLiteAppComments(ctx, request)
+			}
 			record, err := store.PrepareDownload(request, time.Now())
 			if err != nil {
 				return err

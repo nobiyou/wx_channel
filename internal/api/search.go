@@ -44,6 +44,12 @@ func (s *SearchService) SetRuntimeDiagnostics(diagnostics *RuntimeDiagnostics) {
 	s.runtimeDiagnostics = diagnostics
 }
 
+func (s *SearchService) SetDownloadsDirResolver(resolve func() (string, error)) {
+	if resolve != nil {
+		s.resolveDownloadsDir = resolve
+	}
+}
+
 func (s *SearchService) defaultCallAPI(key string, body interface{}, timeout time.Duration) ([]byte, error) {
 	return s.hub.CallAPI(key, body, timeout)
 }

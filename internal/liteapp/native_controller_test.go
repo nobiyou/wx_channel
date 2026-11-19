@@ -93,3 +93,29 @@ func TestNativeSearchCancellationDiscardsLatePageResponses(t *testing.T) {
 }
 
 func jsonNumber(value uint64) string { raw, _ := json.Marshal(value); return string(raw) }
+
+func TestNativeCommentsDispatchOnlyToPagesWithCommentCapability(t *testing.T) {
+	var commands []nativeCommand
+	p := newNativePages("token", true, func(command nativeCommand) error { commands = append(commands, command); return nil }, func(any) error { return nil })
+	now := time.Now()
+	p.pages[1] = &nativePage{searchReady: true, searchSeen: now, due: now.Add(time.Hour)}
+	p.pages[2] = &nativePage{commentsReady: true, searchSeen: now, due: now.Add(time.Hour)}
+	if err := p.control([]byte(`{"kind":"search_request","request_id":"comments-1","comments":{"object_id":"18446744073709551615","nonce_id":"nonce"},"timeout_ms":5000}`), now); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.tick(now); err != nil {
+		t.Fatal(err)
+	}
+	if p.searches["comments-1"].page != 0 {
+		t.Fatal("comment request assigned to search-only page")
+	}
+	if err := p.tick(now.Add(time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	if p.searches["comments-1"].page != 2 || !strings.Contains(commands[len(commands)-1].Code, `"comments":{"object_id":"18446744073709551615"`) {
+		t.Fatal("comment request lost exact identity or capability routing")
+	}
+	if err := p.control([]byte(`{"kind":"search_request","request_id":"bad","comments":{"object_id":"1"},"timeout_ms":5000}`), now); err == nil {
+		t.Fatal("comment without nonce/root ID accepted")
+	}
+}

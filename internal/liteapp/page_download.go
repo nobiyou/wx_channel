@@ -17,10 +17,11 @@ type pageDownloads struct {
 	cancel   map[string]context.CancelFunc
 	active   chan struct{}
 	wg       sync.WaitGroup
+	timeout  time.Duration
 }
 
 func newPageDownloads(ctx context.Context, download func(context.Context, PageDownload) error, reply func(string, string)) *pageDownloads {
-	return &pageDownloads{ctx: ctx, download: download, reply: reply, seen: make(map[string]string), cancel: make(map[string]context.CancelFunc), active: make(chan struct{}, 1)}
+	return &pageDownloads{ctx: ctx, download: download, reply: reply, seen: make(map[string]string), cancel: make(map[string]context.CancelFunc), active: make(chan struct{}, 1), timeout: 10 * time.Minute}
 }
 
 func (d *pageDownloads) acknowledge(id, state string) {
@@ -65,7 +66,7 @@ func (d *pageDownloads) accept(request PageDownload) {
 	d.mu.Unlock()
 	select {
 	case d.active <- struct{}{}:
-		ctx, cancel := context.WithTimeout(d.ctx, 10*time.Minute)
+		ctx, cancel := context.WithTimeout(d.ctx, d.timeout)
 		d.mu.Lock()
 		d.cancel[request.RequestID] = cancel
 		d.mu.Unlock()

@@ -3,9 +3,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-function environment(api) {
+function environment(api, comments) {
   const chunks = [[[965], { 87318: function () { const path = '/cgi-bin/micromsg-bin/pc_findersearch'; return path + 'finderSearch'; } }]];
-  chunks.push = function (entry) { entry[2](() => ({ u8: api })); return Array.prototype.push.call(this, entry); };
+  chunks.push = function (entry) { entry[2](() => ({ u8: api, mh: comments })); return Array.prototype.push.call(this, entry); };
   const timers = new Map();
   const root = { location: { origin: 'https://liteapp.weixin.qq.com', pathname: '/a/finder/wxalite28e098851253e34f4777f7ca024236fd/pages/lite/home' },
     document: { getElementById: () => ({ __vue_app__: {} }) }, webpackChunk: chunks,
@@ -16,6 +16,32 @@ function environment(api) {
   return { root, api: root.__wxChannelLiteAppSearch, timers };
 }
 const settle = () => new Promise(resolve => setImmediate(resolve));
+
+test('native comments use the comment export with exact root/reply IDs and decoded cursors', async () => {
+  for (const reply of [false,true]) {
+    const calls=[],env=environment({}, {async finderGetCommentList(payload) { calls.push(payload); return {errCode:0,data:{commentInfo:[{commentId:'18446744073709551615',content:'评论'}],lastBuffer:''}}; }});
+    const comments={object_id:'18446744073709551614',nonce_id:reply?'':'nonce',comment_id:reply?'18446744073709551613':'',next_marker:encodeURIComponent('cursor+/%')};
+    const tick=env.api.tick([{request_id:'comments-1',comments,timeout_ms:1000}],[]);
+    assert.equal(tick.ready,false); assert.equal(tick.comments_ready,true);
+    await settle(); assert.equal(calls.length,1);
+    assert.equal(calls[0].objectId,comments.object_id); assert.equal(calls[0].lastBuffer,'cursor+/%');
+    assert.equal(calls[0].direction,2); assert.equal(calls[0].identityScene,2);
+    if(reply) assert.equal(calls[0].rootCommentId,comments.comment_id);
+    else { assert.equal(calls[0].objectNonceId,'nonce'); assert.ok(calls[0].finderBasereq); }
+    const response=env.api.tick([],[]).responses[0];
+    assert.equal(JSON.parse(response.raw).data.commentInfo[0].commentId,'18446744073709551615');
+  }
+});
+
+test('invalid comment identities and cancelled replies cannot produce data', async () => {
+  let complete; const calls=[];
+  const env=environment({}, {finderGetCommentList(payload){calls.push(payload);return new Promise(resolve=>{complete=resolve;});}});
+  const invalid=env.api.tick([{request_id:'invalid',comments:{object_id:'1'},timeout_ms:1000}],[]);
+  assert.equal(invalid.responses[0].error,'invalid_request');await settle();assert.equal(calls.length,0);
+  env.api.tick([{request_id:'cancel-comment',comments:{object_id:'1',comment_id:'2'},timeout_ms:1000}],[]);await settle();
+  env.api.tick([],['cancel-comment']);complete({errCode:0,data:{commentInfo:[]}});await settle();
+  assert.equal(env.api.tick([],[]).responses.length,0);
+});
 
 test('search uses the existing scene mapping and cursor, preserving exact IDs', async () => {
   for (const type of [1, 3]) {

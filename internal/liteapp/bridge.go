@@ -29,11 +29,14 @@ var batchPageSource []byte
 func pageScript() []byte {
 	batch := bytes.Replace(batchPageSource, []byte("/*__WX_DOWNLOAD_JS__*/"), assets.DownloadJS, 1)
 	batch = bytes.Replace(batch, []byte("/*__WX_BATCH_DOWNLOAD_JS__*/"), assets.BatchDownloadJS, 1)
-	return bytes.Join([][]byte{assets.DownloadUIJS, batch, pageSource}, []byte("\n"))
+	return bytes.Join([][]byte{assets.DownloadUIJS, batch, commentPageSource, pageSource}, []byte("\n"))
 }
 
 //go:embed search.js
 var searchPageSource []byte
+
+//go:embed comments.js
+var commentPageSource []byte
 
 type PageDownload struct {
 	Action          string `json:"action,omitempty"`
@@ -64,6 +67,8 @@ type Status struct {
 	PageReadFailures int    `json:"page_read_failures"`
 	SearchReady      bool   `json:"search_ready"`
 	SearchPages      int    `json:"search_pages"`
+	CommentsReady    bool   `json:"comments_ready"`
+	CommentPages     int    `json:"comment_pages"`
 }
 
 type Bridge struct {
@@ -94,7 +99,8 @@ func (b *Bridge) Snapshot() Status {
 	b.mu.RLock()
 	status := b.status
 	b.mu.RUnlock()
-	status.SearchReady, status.SearchPages = b.search.available()
+	status.SearchReady, status.SearchPages = b.search.available(false)
+	status.CommentsReady, status.CommentPages = b.search.available(true)
 	return status
 }
 func (b *Bridge) state(state string) {
@@ -171,7 +177,15 @@ func (b *Bridge) Run(ctx context.Context) (result error) {
 			cancel()
 		}
 	})
-	b.pageRequest = downloads.accept
+	comments := newPageDownloads(runCtx, b.download, downloads.reply)
+	comments.timeout = 30 * time.Minute
+	b.pageRequest = func(request PageDownload) {
+		if request.Action == "comments" {
+			comments.accept(request)
+		} else {
+			downloads.accept(request)
+		}
+	}
 	err := runNativeTransport(runCtx, dll, b.download != nil, controls, func(event any) error {
 		raw, err := json.Marshal(event)
 		if err != nil {
@@ -181,6 +195,7 @@ func (b *Bridge) Run(ctx context.Context) (result error) {
 	})
 	cancel()
 	downloads.wg.Wait()
+	comments.wg.Wait()
 	if errors.Is(err, errNativeRetained) {
 		b.state("unload_deferred")
 		return err
@@ -230,6 +245,7 @@ func (b *Bridge) consumeEvent(raw []byte) error {
 		Candidates      int    `json:"candidates"`
 		Executions      int    `json:"executions"`
 		SearchReady     int    `json:"search_ready"`
+		CommentsReady   int    `json:"comments_ready"`
 		Error           string `json:"error"`
 		ForceRedownload bool   `json:"force_redownload"`
 		Cancel          bool   `json:"cancel"`
@@ -259,7 +275,7 @@ func (b *Bridge) consumeEvent(raw []byte) error {
 		return nil
 	}
 	if event.Kind == "page_download" {
-		if event.RequestID == "" || len(event.RequestID) > 100 || event.RecordID == "" || len(event.RecordID) > 32 || len(event.Raw) > 65536 || len(event.SourceURL) > 2048 || len(event.FileFormat) > 64 || (event.Action != "" && event.Action != "video" && event.Action != "cover") {
+		if event.RequestID == "" || len(event.RequestID) > 100 || event.RecordID == "" || len(event.RecordID) > 32 || len(event.Raw) > 65536 || len(event.SourceURL) > 2048 || len(event.FileFormat) > 64 || (event.Action != "" && event.Action != "video" && event.Action != "cover" && event.Action != "comments") {
 			return errors.New("invalid LiteApp page request")
 		}
 		if b.pageRequest != nil {
@@ -272,10 +288,10 @@ func (b *Bridge) consumeEvent(raw []byte) error {
 		return nil
 	}
 	if event.Kind == "page_health" {
-		b.search.health(event.SearchReady)
+		b.search.health(event.SearchReady, event.CommentsReady)
 	}
 	if event.Kind != "ready" && (event.Kind == "detached" || event.Kind == "attach_failed" || event.Kind == "agent_error" || event.Kind == "capture_overflow" || event.Kind == "stopped" || event.Kind == "unsupported_runtime" || event.Kind == "unload_deferred") {
-		b.search.health(0)
+		b.search.health(0, 0)
 	}
 	b.mu.Lock()
 	switch event.Kind {

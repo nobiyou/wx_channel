@@ -84,6 +84,7 @@ func NewAPIRouter(cfg *config.Config, hub *websocket.Hub, sunny *SunnyNet.Sunny)
 func NewAPIRouterWithRuntimeDiagnostics(cfg *config.Config, hub *websocket.Hub, sunny *SunnyNet.Sunny, diagnostics *api.RuntimeDiagnostics) *APIRouter {
 	mux := http.NewServeMux()
 	searchService := api.NewSearchService(hub)
+	searchService.SetDownloadsDirResolver(cfg.GetResolvedDownloadsDir)
 	searchService.SetRuntimeDiagnostics(diagnostics)
 
 	router := &APIRouter{

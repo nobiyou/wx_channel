@@ -1,6 +1,6 @@
 (function (root) {
   'use strict';
-  const key = '__wxChannelLiteAppSearch', version = 2;
+  const key = '__wxChannelLiteAppSearch', version = 3;
   if (root[key]?.version === version) return;
   root[key]?.dispose();
   const runs = new Map();
@@ -19,8 +19,8 @@
     let exports;
     const entry = [['wx-channel-search-' + Date.now()], {}, require => { exports = require(87318); }];
     queue.push(entry); if (queue.at(-1) === entry) queue.pop();
-    if (typeof exports?.u8?.finderSearch !== 'function') return false;
-    api = exports.u8; return true;
+    if (typeof exports?.u8?.finderSearch !== 'function' && typeof exports?.mh?.finderGetCommentList !== 'function') return false;
+    api = { search: exports.u8, comments: exports.mh }; return true;
   }
   function dispose() {
     disposed = true; root.clearTimeout(lease); runs.clear(); api = null;
@@ -29,7 +29,8 @@
   function tick(commands, cancelled) {
     if (disposed || !supported()) { dispose(); return { ready: false, responses: [] }; }
     root.clearTimeout(lease); lease = root.setTimeout(dispose, 7000);
-    const ready = resolveAPI(), now = Date.now(), responses = [];
+    const loaded = resolveAPI(), ready = loaded && typeof api?.search?.finderSearch === 'function';
+    const comments_ready = loaded && typeof api?.comments?.finderGetCommentList === 'function', now = Date.now(), responses = [];
     for (const id of cancelled || []) runs.delete(id);
     for (const [id, run] of runs) {
       if (run.result) { responses.push(run.result); runs.delete(id); break; }
@@ -37,9 +38,15 @@
     }
     for (const command of commands || []) {
       const id = command?.request_id;
-      if (!ready || typeof id !== 'string' || !/^[a-zA-Z0-9-]{1,100}$/.test(id) || runs.has(id)) continue;
-      if (runs.size >= 8 || typeof command.keyword !== 'string' || !command.keyword || Array.from(command.keyword).length > 100 ||
-        ![1,3].includes(command.type) || typeof (command.next_marker || '') !== 'string' || (command.next_marker || '').length > 8192 ||
+      const comment = command?.comments;
+      if (!(comment ? comments_ready : ready) || typeof id !== 'string' || !/^[a-zA-Z0-9-]{1,100}$/.test(id) || runs.has(id)) continue;
+      const validComments = comment && typeof comment.object_id === 'string' && comment.object_id.length > 0 && comment.object_id.length <= 200 &&
+        [comment.nonce_id || '', comment.comment_id || '', comment.next_marker || ''].every(value => typeof value === 'string') &&
+        !!(comment.nonce_id || comment.comment_id) && (comment.nonce_id || '').length <= 512 && (comment.comment_id || '').length <= 200 && (comment.next_marker || '').length <= 8192 &&
+        !command.keyword && !command.type && !command.next_marker;
+      const validSearch = typeof command.keyword === 'string' && command.keyword && Array.from(command.keyword).length <= 100 &&
+        [1,3].includes(command.type) && typeof (command.next_marker || '') === 'string' && (command.next_marker || '').length <= 8192;
+      if (runs.size >= 8 || !(comment ? validComments : validSearch) ||
         !Number.isFinite(command.timeout_ms) || command.timeout_ms <= 0 || command.timeout_ms > 60000) {
         responses.push({ request_id: id, error: 'invalid_request' }); continue;
       }
@@ -47,10 +54,17 @@
       runs.set(id, run);
       Promise.resolve().then(() => {
         if (disposed || runs.get(id) !== run) return null;
+        if (comment) {
+          const payload = { objectId: comment.object_id, direction: 2, identityScene: 2,
+            lastBuffer: comment.next_marker ? decodeURIComponent(comment.next_marker) : undefined };
+          if (comment.comment_id) payload.rootCommentId = comment.comment_id;
+          else Object.assign(payload, { finderBasereq: { objectBaseInfos: [] }, objectNonceId: comment.nonce_id, enterSessionId: String(Date.now()) });
+          return Promise.resolve(api.comments.finderGetCommentList(payload)).then(value => ({ ...value, payload }));
+        }
         const cursor = command.next_marker ? decodeURIComponent(command.next_marker) : '';
         const payload = { query: command.keyword, scene: command.type === 3 ? 19 : 13,
           requestId: String(Date.now()), lastBuffer: cursor, lastBuff: cursor };
-        return api.finderSearch(payload).then(value => ({ ...value, payload }));
+        return api.search.finderSearch(payload).then(value => ({ ...value, payload }));
       }).then(value => {
         if (disposed || runs.get(id) !== run) return;
         const raw = JSON.stringify(value);
@@ -59,7 +73,7 @@
         if (!disposed && runs.get(id) === run) run.result = { request_id: id, error: 'query_failed' };
       });
     }
-    return { ready, responses };
+    return { ready, comments_ready, responses };
   }
   const control = { version, tick, dispose };
   root[key] = control;

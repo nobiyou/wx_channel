@@ -234,6 +234,7 @@ func (app *App) Run() {
 
 	// 初始化新的 API 路由器
 	app.RuntimeDiagnostics = api.NewRuntimeDiagnostics(app.Cfg)
+	app.APIRouter = router.NewAPIRouterWithRuntimeDiagnostics(app.Cfg, app.WSHub, app.Sunny, app.RuntimeDiagnostics)
 	stopNativeCapture := app.startNativeCapture(lifecycleCtx)
 	defer stopNativeCapture()
 	app.Lifecycle = lifecycle.NewDefaultManagerWithAutoOpen(app.WSHub, app.Cfg.AutoOpenChannels)
@@ -271,7 +272,6 @@ func (app *App) Run() {
 	} else {
 		utils.LogFileInfo("本地 MCP 服务未启用 (mcp_enabled: false)")
 	}
-	app.APIRouter = router.NewAPIRouterWithRuntimeDiagnostics(app.Cfg, app.WSHub, app.Sunny, app.RuntimeDiagnostics)
 	if app.OfficialAccountService != nil {
 		app.APIRouter.SetOfficialAccountService(app.OfficialAccountService)
 	}

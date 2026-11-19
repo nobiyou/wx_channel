@@ -68,6 +68,7 @@ function environment(deferControls = false) {
   vm.runInNewContext(fs.readFileSync(`${__dirname}/batch.js`, 'utf8')
     .replace('/*__WX_DOWNLOAD_JS__*/', fs.readFileSync(`${__dirname}/../assets/inject/download.js`, 'utf8'))
     .replace('/*__WX_BATCH_DOWNLOAD_JS__*/', fs.readFileSync(`${__dirname}/../assets/inject/batch_download.js`, 'utf8')), context);
+  vm.runInNewContext(fs.readFileSync(`${__dirname}/comments.js`, 'utf8'), context);
   vm.runInNewContext(fs.readFileSync(`${__dirname}/page.js`, 'utf8'), context);
   function feed(id, active) {
     const media = { url: 'https://video.example/ordinary.mp4?', urlToken: 'token=value', decodeKey: '18446744073709551615', videoPlayLen: 7 };
@@ -89,6 +90,36 @@ const click = element => element.onclick({ isTrusted: true, preventDefault() {},
 const row = (env, id) => env.elements.get('batch-list')?.children.find(item => item.querySelector('input').dataset.videoId === id);
 const start = env => click(env.elements.get('batch-download-btn'));
 const choosePrimary = env => click(env.elements.get('wx-download-menu').querySelector('.download-option'));
+
+test('detail restores comment export beside download with exact clicked identity and independent receipts', () => {
+  const env=environment(); env.window.location.pathname=env.window.location.pathname.replace('/home','/feed');
+  const active=env.feed('18446744073709551615',true); active.props.feed.objectNonceId='nonce-exact';
+  active.props.feed.objectDesc.media[0].fullUrl='https://example.test/original';
+  env.api.tick([]); const icon=env.elements.get('wx-feed-comment-icon'); assert.ok(icon); assert.equal(icon.parentElement,env.toolbar);
+  icon.onclick({isTrusted:false,preventDefault(){},stopPropagation(){}}); assert.equal(env.api.tick([]).events.length,0);
+  click(icon); const outgoing=env.api.tick([]).events; assert.equal(outgoing.length,1);
+  const request=outgoing[0]; assert.equal(request.action,'comments'); assert.equal(request.record_id,active.props.feed.id);
+  assert.equal(JSON.parse(request.raw).objectNonceId,'nonce-exact');
+  click(env.elements.get('wx-liteapp-download')); choosePrimary(env);
+  assert.equal(env.api.tick([]).events.length,2,'comment export must not block video download');
+  env.api.tick([{request_id:request.request_id,state:'accepted'}]); assert.match(icon.title,/导出中/);
+  env.api.tick([{request_id:request.request_id,state:'completed'}]); assert.match(icon.title,/评论已保存/);
+});
+
+test('comment controls require a nonce and never apply stale completion to the next video', () => {
+  const env=environment(); const first=env.feed('1',true);
+  env.api.tick([]); assert.equal(env.elements.get('wx-feed-comment-icon'),undefined);
+  env.window.location.pathname=env.window.location.pathname.replace('/home','/feed');
+  env.api.tick([]); assert.equal(env.elements.get('wx-feed-comment-icon').disabled,true);
+  first.props.feed.objectNonceId='nonce'; env.api.tick([]); click(env.elements.get('wx-feed-comment-icon'));
+  const request=env.api.tick([]).events[0]; first.props.active=false; const next=env.feed('2',true);next.props.feed.objectNonceId='next';
+  env.api.tick([{request_id:request.request_id,state:'completed'}]);
+  assert.equal(env.elements.get('wx-feed-comment-icon').title,'获取评论');
+  click(env.elements.get('wx-feed-comment-icon')); const nextRequest=env.api.tick([]).events[0];
+  env.api.tick([{request_id:nextRequest.request_id,state:'failed'}]);assert.match(env.elements.get('wx-feed-comment-icon').title,/失败/);
+  assert.equal(env.elements.get('wx-feed-comment-icon').disabled,false);
+  env.api.dispose(); assert.equal(env.elements.get('wx-feed-comment-icon'),undefined);
+});
 
 test('download snapshot preserves the plain title used by legacy filenames', () => {
   const env = environment(), component = env.feed('123', true);

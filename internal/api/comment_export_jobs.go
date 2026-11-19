@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -45,6 +46,7 @@ type commentExportJob struct {
 	cancel  context.CancelFunc
 	request ExportFeedCommentsRequest
 	status  CommentExportJobStatus
+	done    chan struct{}
 }
 
 // CommentExportJobManager serializes comment exports against the page client.
@@ -82,6 +84,7 @@ func (m *CommentExportJobManager) Submit(req ExportFeedCommentsRequest) (Comment
 	jobID := fmt.Sprintf("comment-%d-%d", now.UnixNano(), atomic.AddUint64(&m.seq, 1))
 	ctx, cancel := context.WithCancel(m.ctx)
 	job := &commentExportJob{
+		done:    make(chan struct{}),
 		ctx:     ctx,
 		cancel:  cancel,
 		request: req,
@@ -105,6 +108,45 @@ func (m *CommentExportJobManager) Submit(req ExportFeedCommentsRequest) (Comment
 	default:
 		job.setFailed("comment export queue is full")
 		return CommentExportJobStatus{}, fmt.Errorf("comment export queue is full, please retry later")
+	}
+}
+
+// ExportFeedCommentsToFile shares the HTTP export queue and persistence owner.
+// Native page controls wait for the file, not merely for job submission.
+func (s *SearchService) ExportFeedCommentsToFile(ctx context.Context, req ExportFeedCommentsRequest) (*ExportFeedCommentsResult, error) {
+	if req.ObjectID == "" || req.NonceID == "" {
+		return nil, errors.New("comment export requires object_id and nonce_id")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	m := s.ensureCommentExportJobs()
+	status, err := m.Submit(req)
+	if err != nil {
+		return nil, err
+	}
+	m.mu.RLock()
+	job := m.jobs[status.JobID]
+	m.mu.RUnlock()
+	if job == nil {
+		return nil, errors.New("comment export job is no longer available")
+	}
+	select {
+	case <-ctx.Done():
+		job.cancel()
+		return nil, ctx.Err()
+	case <-job.done:
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		completed := job.snapshot()
+		if completed.Status != commentExportSuccess {
+			return nil, errors.New(completed.Error)
+		}
+		return completed.Result, nil
 	}
 }
 
@@ -173,20 +215,34 @@ func (j *commentExportJob) setProgress(progress CommentExportProgress) {
 
 func (j *commentExportJob) setSuccess(result *ExportFeedCommentsResult) {
 	j.mu.Lock()
+	if j.status.Status == commentExportSuccess || j.status.Status == commentExportFailed {
+		j.mu.Unlock()
+		return
+	}
 	j.status.Status = commentExportSuccess
 	j.status.Progress.Stage = "completed"
 	j.status.Result = result
 	j.status.UpdatedAt = time.Now().Format(time.RFC3339)
+	if j.done != nil {
+		close(j.done)
+	}
 	j.mu.Unlock()
 	j.cancel()
 }
 
 func (j *commentExportJob) setFailed(message string) {
 	j.mu.Lock()
+	if j.status.Status == commentExportSuccess || j.status.Status == commentExportFailed {
+		j.mu.Unlock()
+		return
+	}
 	j.status.Status = commentExportFailed
 	j.status.Error = message
 	j.status.Progress.Stage = "failed"
 	j.status.UpdatedAt = time.Now().Format(time.RFC3339)
+	if j.done != nil {
+		close(j.done)
+	}
 	j.mu.Unlock()
 	j.cancel()
 }
