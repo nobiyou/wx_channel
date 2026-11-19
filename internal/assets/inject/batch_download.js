@@ -24,7 +24,7 @@ window.__wx_batch_download_manager__ = {
     this.videos = videos.slice(0, this.maxItems); // 限制最多300个
     this.selectedItems = {};
     this.currentPage = 1;
-    this.activeTab = window.location.pathname.includes('/pages/profile') ? 'video' : 'all';
+    this.activeTab = /\/pages\/(?:lite\/)?profile$/.test(window.location.pathname) ? 'video' : 'all';
     if (title) this.title = title;
     console.log('[批量下载] 设置视频数据，共', this.videos.length, '个');
   },
@@ -170,7 +170,7 @@ function __show_batch_download_ui__(videos, title) {
   ui.innerHTML =
     // 标题栏
     '<div style="padding:16px 20px;border-bottom:1px solid rgba(255,255,255,0.08);display:flex;justify-content:space-between;align-items:center;">' +
-    '<div style="font-size:15px;font-weight:500;color:#fff;">' + __wx_batch_download_manager__.title + '</div>' +
+    '<div id="batch-list-title" style="font-size:15px;font-weight:500;color:#fff;"></div>' +
     '<div style="display:flex;align-items:center;gap:12px;">' +
     '<div id="batch-total-count" style="font-size:13px;color:#999;"></div>' +
     '<div id="batch-close-icon" style="cursor:pointer;color:#999;font-size:20px;line-height:1;padding:4px;" title="关闭">×</div>' +
@@ -234,6 +234,7 @@ function __show_batch_download_ui__(videos, title) {
     '</div>';
 
   document.body.appendChild(ui);
+  document.getElementById('batch-list-title').textContent = __wx_batch_download_manager__.title;
 
   __wx_batch_download_manager__.isVisible = true;
 
@@ -348,6 +349,7 @@ function __show_batch_download_ui__(videos, title) {
     // 监听实时进度更新
     document.removeEventListener('wx_download_progress', __handle_download_progress__); // 防止重复绑定
     document.addEventListener('wx_download_progress', __handle_download_progress__);
+    if (typeof __wx_batch_download_manager__.onControlsReady === 'function') __wx_batch_download_manager__.onControlsReady();
   }, 100);
 }
 
@@ -566,7 +568,7 @@ function __update_batch_counts__() {
       if (liveCount > 0) {
         statsText += ', ' + liveCount + ' 个直播';
       }
-    } else if (currentPath.includes('/pages/profile')) {
+    } else if (/\/pages\/(?:lite\/)?profile$/.test(currentPath)) {
       // 分类数量由标签展示，标题栏只显示已采集的总量。
       statsText = '已加载 ' + allVideos.length + ' 项';
     } else {
@@ -778,12 +780,13 @@ function __render_batch_video_list__() {
     var detailDiv = document.createElement('div');
     detailDiv.style.cssText = 'display:flex;gap:8px;font-size:11px;color:#999;flex-wrap:wrap;';
 
-    var details = [];
-    if (sizeStr) details.push('<span>' + sizeStr + '</span>');
-    if (publishTime) details.push('<span>' + publishTime + '</span>');
-    if (nickname) details.push('<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100px;">@' + nickname + '</span>');
-
-    detailDiv.innerHTML = details.join('');
+    [sizeStr, publishTime, nickname ? '@' + nickname : ''].forEach(function (text, index) {
+      if (!text) return;
+      var detail = document.createElement('span');
+      detail.textContent = text;
+      if (index === 2) detail.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100px;';
+      detailDiv.appendChild(detail);
+    });
     info.appendChild(detailDiv);
 
     // 组装列表项
@@ -925,6 +928,17 @@ async function __batch_download_selected__() {
   }
 
   try {
+    // Native LiteApp uses the same selection, rendering and progress controls.
+    // Only its transport differs from the browser's local HTTP proxy.
+    if (typeof __wx_batch_download_manager__.downloadSelected === 'function') {
+      var summary = await __wx_batch_download_manager__.downloadSelected(formattedVideos, __wx_batch_download_manager__.forceRedownload, function (done, total, failed) {
+        if (progressText) progressText.textContent = done + '/' + total + (failed ? ' (失败: ' + failed + ')' : '');
+        if (progressBar) progressBar.style.width = ((done + failed) / total * 100) + '%';
+      });
+      __wx_log({ level: 'info', msg: summary.cancelled ? '⏹️ 批量下载已取消' : '✅ 批量下载完成: 成功 ' + summary.done + ' 个, 失败 ' + summary.failed + ' 个' });
+      __reset_batch_download_ui__();
+      return;
+    }
     // 构建批量下载请求数据
     var batchVideos = formattedVideos.map(function(video) {
       var authorName = video.nickname || (video.contact && video.contact.nickname) || '未知作者';

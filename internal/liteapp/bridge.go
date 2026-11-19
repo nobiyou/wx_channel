@@ -28,6 +28,15 @@ var agentSource []byte
 //go:embed page.js
 var pageSource []byte
 
+//go:embed batch.js
+var batchPageSource []byte
+
+func pageScript() []byte {
+	batch := bytes.Replace(batchPageSource, []byte("/*__WX_DOWNLOAD_JS__*/"), assets.DownloadJS, 1)
+	batch = bytes.Replace(batch, []byte("/*__WX_BATCH_DOWNLOAD_JS__*/"), assets.BatchDownloadJS, 1)
+	return bytes.Join([][]byte{assets.DownloadUIJS, batch, pageSource}, []byte("\n"))
+}
+
 //go:embed native_pages.js
 var pageAgentSource []byte
 
@@ -35,9 +44,11 @@ var pageAgentSource []byte
 var searchPageSource []byte
 
 type PageDownload struct {
-	RequestID string `json:"request_id"`
-	RecordID  string `json:"record_id"`
-	Raw       string `json:"raw"`
+	RequestID       string `json:"request_id"`
+	RecordID        string `json:"record_id"`
+	Raw             string `json:"raw"`
+	ForceRedownload bool   `json:"force_redownload,omitempty"`
+	Cancel          bool   `json:"cancel,omitempty"`
 }
 
 type Options struct {
@@ -127,7 +138,7 @@ func (b *Bridge) Run(ctx context.Context) error {
 		return errors.New("create LiteApp helper directory failed")
 	}
 	defer os.RemoveAll(dir)
-	for name, data := range map[string][]byte{"capture.py": helperSource, "native.js": agentSource, "page.js": bytes.Join([][]byte{assets.DownloadUIJS, pageSource}, []byte("\n")), "native_pages.js": pageAgentSource, "search.js": searchPageSource} {
+	for name, data := range map[string][]byte{"capture.py": helperSource, "native.js": agentSource, "page.js": pageScript(), "native_pages.js": pageAgentSource, "search.js": searchPageSource} {
 		if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
 			b.state("helper_failed")
 			return errors.New("write LiteApp helper failed")
@@ -222,18 +233,20 @@ func (b *Bridge) consume(input io.Reader) error {
 	scanner.Buffer(make([]byte, 64<<10), 16<<20)
 	for scanner.Scan() {
 		var event struct {
-			Kind         string `json:"kind"`
-			PID          int    `json:"pid"`
-			Raw          string `json:"raw"`
-			ObservedAt   string `json:"observed_at"`
-			ReadFailures int    `json:"read_failures"`
-			Mounted      int    `json:"mounted"`
-			RequestID    string `json:"request_id"`
-			RecordID     string `json:"record_id"`
-			Candidates   int    `json:"candidates"`
-			Executions   int    `json:"executions"`
-			SearchReady  int    `json:"search_ready"`
-			Error        string `json:"error"`
+			Kind            string `json:"kind"`
+			PID             int    `json:"pid"`
+			Raw             string `json:"raw"`
+			ObservedAt      string `json:"observed_at"`
+			ReadFailures    int    `json:"read_failures"`
+			Mounted         int    `json:"mounted"`
+			RequestID       string `json:"request_id"`
+			RecordID        string `json:"record_id"`
+			Candidates      int    `json:"candidates"`
+			Executions      int    `json:"executions"`
+			SearchReady     int    `json:"search_ready"`
+			Error           string `json:"error"`
+			ForceRedownload bool   `json:"force_redownload"`
+			Cancel          bool   `json:"cancel"`
 		}
 		if json.Unmarshal(scanner.Bytes(), &event) != nil {
 			return errors.New("invalid LiteApp helper protocol")
@@ -261,7 +274,7 @@ func (b *Bridge) consume(input io.Reader) error {
 				return errors.New("invalid LiteApp page request")
 			}
 			if b.pageRequest != nil {
-				b.pageRequest(PageDownload{RequestID: event.RequestID, RecordID: event.RecordID, Raw: event.Raw})
+				b.pageRequest(PageDownload{RequestID: event.RequestID, RecordID: event.RecordID, Raw: event.Raw, ForceRedownload: event.ForceRedownload, Cancel: event.Cancel})
 			}
 			continue
 		}

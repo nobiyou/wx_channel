@@ -21,7 +21,8 @@ const maxDownloadSourceURLLength = 16 << 10
 // VideoDownloadRequest identifies a stored browse record. Callers never
 // provide a signed URL, decryption key, request headers, or a filesystem path.
 type VideoDownloadRequest struct {
-	RecordID string
+	RecordID        string
+	ForceRedownload bool
 }
 
 // VideoDownloadResult is deliberately safe to return to MCP callers. Paths
@@ -105,7 +106,7 @@ func (d *LocalVideoDownloader) Download(ctx context.Context, request VideoDownlo
 	if err != nil {
 		return VideoDownloadResult{}, errors.New("local_database_query_failed: cannot read the download record")
 	}
-	if existing != nil && existing.Status == database.DownloadStatusCompleted {
+	if !request.ForceRedownload && existing != nil && existing.Status == database.DownloadStatusCompleted {
 		if safePath, info, ok := d.existingLocalFile(existing.FilePath); ok && info.Size() > 0 {
 			return VideoDownloadResult{
 				RecordID: recordID, DownloadRecordID: existing.ID, Title: existing.Title,

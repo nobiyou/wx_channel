@@ -76,3 +76,56 @@ func TestPageDownloadProtocolIsSeparateFromPreloadedCapture(t *testing.T) {
 		t.Fatal("page click misreported as preloaded response")
 	}
 }
+
+func TestPageDownloadCancelReleasesSlotAndNeverStartsAnUnknownRequest(t *testing.T) {
+	started := make(chan PageDownload, 2)
+	finished := make(chan string, 2)
+	dispatcher := newPageDownloads(context.Background(), func(ctx context.Context, request PageDownload) error {
+		started <- request
+		<-ctx.Done()
+		return ctx.Err()
+	}, func(id, state string) {
+		if state == "cancelled" {
+			finished <- id
+		}
+	})
+	dispatcher.accept(PageDownload{RequestID: "unknown", Cancel: true})
+	dispatcher.accept(PageDownload{RequestID: "first", RecordID: "1", ForceRedownload: true})
+	if request := <-started; !request.ForceRedownload {
+		t.Fatal("force option lost")
+	}
+	dispatcher.accept(PageDownload{RequestID: "first", Cancel: true})
+	select {
+	case <-finished:
+	case <-time.After(time.Second):
+		t.Fatal("download context was not cancelled")
+	}
+	dispatcher.accept(PageDownload{RequestID: "second", RecordID: "2"})
+	select {
+	case request := <-started:
+		if request.RequestID != "second" {
+			t.Fatal("cancellation started work")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("completion did not release capacity")
+	}
+	dispatcher.accept(PageDownload{RequestID: "second", Cancel: true})
+	dispatcher.wg.Wait()
+}
+
+func TestPageDownloadProtocolPreservesForceAndCancelOptions(t *testing.T) {
+	bridge := New(Options{}, nil)
+	var selected PageDownload
+	bridge.pageRequest = func(request PageDownload) { selected = request }
+	for _, raw := range []string{
+		`{"kind":"page_download","request_id":"batch-1","record_id":"18446744073709551615","raw":"{}","force_redownload":true}`,
+		`{"kind":"page_download","request_id":"batch-1","record_id":"18446744073709551615","raw":"","cancel":true}`,
+	} {
+		if err := bridge.consume(strings.NewReader(raw + "\n")); err != nil {
+			t.Fatal(err)
+		}
+		if !selected.ForceRedownload && !selected.Cancel {
+			t.Fatal("batch control options lost")
+		}
+	}
+}

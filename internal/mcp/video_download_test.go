@@ -131,6 +131,11 @@ func TestLocalVideoDownloaderSkipsExistingCompletedFile(t *testing.T) {
 	if engine.url != "" {
 		t.Fatalf("engine was called for existing file: %#v", engine)
 	}
+
+	forced, err := service.Download(context.Background(), VideoDownloadRequest{RecordID: browse.ID, ForceRedownload: true})
+	if err != nil || forced.Skipped || engine.url == "" {
+		t.Fatalf("force redownload was ignored: %#v, %v", forced, err)
+	}
 }
 
 func TestLocalVideoDownloaderRejectsMissingStoredVideoSource(t *testing.T) {

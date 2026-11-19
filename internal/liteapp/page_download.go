@@ -14,12 +14,13 @@ type pageDownloads struct {
 	reply    func(string, string)
 	mu       sync.Mutex
 	seen     map[string]string
+	cancel   map[string]context.CancelFunc
 	active   chan struct{}
 	wg       sync.WaitGroup
 }
 
 func newPageDownloads(ctx context.Context, download func(context.Context, PageDownload) error, reply func(string, string)) *pageDownloads {
-	return &pageDownloads{ctx: ctx, download: download, reply: reply, seen: make(map[string]string), active: make(chan struct{}, 1)}
+	return &pageDownloads{ctx: ctx, download: download, reply: reply, seen: make(map[string]string), cancel: make(map[string]context.CancelFunc), active: make(chan struct{}, 1)}
 }
 
 func (d *pageDownloads) acknowledge(id, state string) {
@@ -40,6 +41,16 @@ func (d *pageDownloads) accept(request PageDownload) {
 	}
 	d.mu.Lock()
 	previous := d.seen[request.RequestID]
+	if request.Cancel {
+		if cancel := d.cancel[request.RequestID]; cancel != nil {
+			cancel()
+		}
+		d.mu.Unlock()
+		if previous != "" {
+			d.acknowledge(request.RequestID, previous)
+		}
+		return
+	}
 	if previous != "" {
 		d.mu.Unlock()
 		d.acknowledge(request.RequestID, previous)
@@ -54,17 +65,27 @@ func (d *pageDownloads) accept(request PageDownload) {
 	d.mu.Unlock()
 	select {
 	case d.active <- struct{}{}:
+		ctx, cancel := context.WithTimeout(d.ctx, 10*time.Minute)
+		d.mu.Lock()
+		d.cancel[request.RequestID] = cancel
+		d.mu.Unlock()
 		d.acknowledge(request.RequestID, "accepted")
 		d.wg.Add(1)
 		go func() {
 			defer d.wg.Done()
-			defer func() { <-d.active }()
-			ctx, cancel := context.WithTimeout(d.ctx, 10*time.Minute)
 			defer cancel()
 			state := "completed"
 			if d.download(ctx, request) != nil {
 				state = "failed"
 			}
+			if ctx.Err() == context.Canceled {
+				state = "cancelled"
+			}
+			// Release capacity before completion permits the next selected item.
+			<-d.active
+			d.mu.Lock()
+			delete(d.cancel, request.RequestID)
+			d.mu.Unlock()
 			d.acknowledge(request.RequestID, state)
 		}()
 	default:

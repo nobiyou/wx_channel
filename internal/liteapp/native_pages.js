@@ -70,7 +70,7 @@
   }
   rpc.exports.pageAck = ack => {
     if (ack && typeof ack.request_id === 'string' && ack.request_id.length <= 100 &&
-      ['accepted', 'completed', 'failed', 'busy'].includes(ack.state) && acknowledgements.size < 64) {
+      ['accepted', 'completed', 'failed', 'busy', 'cancelled'].includes(ack.state) && acknowledgements.size < 64) {
       acknowledgements.set(ack.request_id, { request_id: ack.request_id, state: ack.state });
     }
   };
@@ -126,7 +126,8 @@
           if (typeof event.request_id !== 'string' || event.request_id.length > 100 ||
             typeof event.record_id !== 'string' || !/^[0-9]{1,32}$/.test(event.record_id) ||
             typeof event.raw !== 'string' || event.raw.length > 65536) continue;
-          send({ kind: 'page_download', request_id: event.request_id, record_id: event.record_id, raw: event.raw });
+          send({ kind: 'page_download', request_id: event.request_id, record_id: event.record_id, raw: event.raw,
+            force_redownload: event.force_redownload === true, cancel: event.cancel === true });
         }
       } catch (_) { failures++; }
     }

@@ -3,20 +3,49 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-function environment() {
+function environment(deferControls = false) {
   const elements = new Map();
   const timers = new Map();
+  const controlBindings = [];
+  const exported = [];
+  class TestURL extends URL {
+    static createObjectURL(blob) { exported.push(blob); return 'blob:test'; }
+    static revokeObjectURL() {}
+  }
   let nextTimer = 0;
   class Element {
-    constructor() { this.style = {}; this.attrs = {}; this.isConnected = true; this.children = []; }
+    constructor(tag = 'div') { this.tagName = tag; this.style = {}; this.attrs = {}; this.dataset = {}; this.isConnected = true; this.children = []; }
     setAttribute(k, v) { this.attrs[k] = v; }
     appendChild(e) { if(e.parentElement) e.parentElement.children = e.parentElement.children.filter(child => child !== e); this.children.push(e); e.parentElement = this; if (e.id) elements.set(e.id, e); }
     insertBefore(e, before) { this.appendChild(e); if(before && before !== e) { this.children.pop(); this.children.splice(this.children.indexOf(before),0,e); } }
     focus() { this.focused=true; }
+    addEventListener(type, listener) { this['on' + type] = listener; }
+    click() { this.onclick?.({isTrusted:false,preventDefault(){},stopPropagation(){}}); }
     get firstChild() { return this.children[0] || null; }
+    get innerHTML() { return this.html || ''; }
+    set innerHTML(value) {
+      for (const child of [...this.children]) child.remove();
+      this.html = value; this.text = '';
+      const stack = [this];
+      for (const token of value.match(/<[^>]+>|[^<]+/g) || []) {
+        if (token.startsWith('</')) { if (stack.length > 1) stack.pop(); continue; }
+        if (!token.startsWith('<')) { stack.at(-1).text = (stack.at(-1).text || '') + token; continue; }
+        const tag = token.match(/^<([\w-]+)/)?.[1]; if (!tag) continue;
+        const child = new Element(tag);
+        for (const match of token.matchAll(/([\w-]+)="([^"]*)"/g)) { child.setAttribute(match[1], match[2]); if(match[1] === 'style') child.style.cssText = match[2]; else child[match[1]] = match[2]; }
+        stack.at(-1).appendChild(child);
+        if (!['input', 'img', 'br', 'hr'].includes(tag) && !token.endsWith('/>')) stack.push(child);
+      }
+    }
+    querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
+    querySelectorAll(selector) {
+      const found = [], queue = [...this.children];
+      for (const child of queue) { if (selector === child.tagName || selector === '#' + child.id || selector === 'input[type="checkbox"]' && child.tagName === 'input' && child.type === 'checkbox') found.push(child); queue.push(...child.children); }
+      return found;
+    }
     get textContent() { return (this.text || '') + this.children.map(child => child.textContent).join(''); }
     set textContent(value) { this.text = value; this.children = []; }
-    remove() { elements.delete(this.id); this.isConnected = false; if (this.parentElement) this.parentElement.children = this.parentElement.children.filter(e => e !== this); }
+    remove() { for(const child of [...this.children]) child.remove(); elements.delete(this.id); this.isConnected = false; if (this.parentElement) this.parentElement.children = this.parentElement.children.filter(e => e !== this); }
     getBoundingClientRect() { return { left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600 }; }
   }
   const app = new Element(); app._vnode = { children: [] }; elements.set('app', app);
@@ -26,14 +55,18 @@ function environment() {
   const window = {
     location: { origin: 'https://liteapp.weixin.qq.com', pathname: '/a/finder/wxalite28e098851253e34f4777f7ca024236fd/pages/lite/home' },
     innerHeight: 900, innerWidth: 1200,
-    document: { visibilityState: 'visible', getElementById: id => elements.get(id), createElement: () => new Element(), body: new Element(),
+    document: { visibilityState: 'visible', getElementById: id => elements.get(id), createElement: tag => new Element(tag), body: new Element(), addEventListener() {}, removeEventListener() {},
       querySelector(selector) { if(selector.includes('search-bar')) return search.isConnected ? search : null; if(selector.includes('opr-area')) return actions.isConnected ? actions : null; if(selector.includes('sub-tab')) return tabs.isConnected ? tabs : null; if(selector.includes('items-center')) return toolbar.isConnected ? toolbar : null; return null; } },
-    setTimeout(fn) { const id = ++nextTimer; timers.set(id, fn); return id; },
+    setTimeout(fn, delay) { const id = ++nextTimer; if (delay === 100) { if (deferControls) controlBindings.push(fn); else fn(); } else timers.set(id, fn); return id; },
     clearTimeout(id) { timers.delete(id); },
     getComputedStyle(element) { return { display: element.style.display || 'block', visibility: element.style.visibility || 'visible' }; }
   };
-  const context={ globalThis: window, URL, Map, Set };
+  Object.assign(window, { URL:TestURL, Blob, Map, Set, console: {log(){},warn(){},error(){}}, navigator: {userAgent:'test'}, confirm:()=>true });
+  const context = vm.createContext(window);
   vm.runInNewContext(fs.readFileSync(`${__dirname}/../assets/inject/download_ui.js`, 'utf8'), context);
+  vm.runInNewContext(fs.readFileSync(`${__dirname}/batch.js`, 'utf8')
+    .replace('/*__WX_DOWNLOAD_JS__*/', fs.readFileSync(`${__dirname}/../assets/inject/download.js`, 'utf8'))
+    .replace('/*__WX_BATCH_DOWNLOAD_JS__*/', fs.readFileSync(`${__dirname}/../assets/inject/batch_download.js`, 'utf8')), context);
   vm.runInNewContext(fs.readFileSync(`${__dirname}/page.js`, 'utf8'), context);
   function feed(id, active) {
     const media = { url: 'https://video.example/ordinary.mp4?', urlToken: 'token=value', decodeKey: '18446744073709551615', videoPlayLen: 7 };
@@ -48,11 +81,12 @@ function environment() {
     component.props = name === 'ProfileFeedPreviewCard' ? { obj: component.props.feed, mask: false } : { feed: component.props.feed };
     return component;
   }
-  return { window, api: window.__wxChannelLiteAppPage, elements, timers, feed, card, header, search, toolbar, actions, tabs };
+  return { window, api: window.__wxChannelLiteAppPage, elements, timers, feed, card, header, search, toolbar, actions, tabs, controlBindings, exported };
 }
 
 const click = element => element.onclick({ isTrusted: true, preventDefault() {}, stopPropagation() {} });
-const row = (env, id) => { const nodes=[env.elements.get('wx-liteapp-download-list')]; for(const element of nodes) { if(!element) continue; if(element.attrs['data-record-id']===id) return element; nodes.push(...element.children); } };
+const row = (env, id) => env.elements.get('batch-list')?.children.find(item => item.querySelector('input').dataset.videoId === id);
+const start = env => click(env.elements.get('batch-download-btn'));
 
 test('profile and collection lists download only the explicitly chosen loaded card', () => {
   for (const name of ['ProfileFeedPreviewCard', 'FinderFeedCard']) {
@@ -61,7 +95,7 @@ test('profile and collection lists download only the explicitly chosen loaded ca
     env.api.tick([]); const button = env.elements.get('wx-liteapp-download');
     assert.equal(button.disabled, false); assert.match(button.textContent, /批量下载/);
     click(button); const item = row(env, '13912414394506545282'); assert.ok(item);
-    click(item);
+    click(item); assert.equal(env.api.tick([]).events.length, 0); start(env);
     const event = env.api.tick([]).events[0]; assert.equal(event.record_id, '13912414394506545282');
     assert.equal(JSON.parse(event.raw).objectDesc.description, selected.props.feed?.objectDesc.description || selected.props.obj.objectDesc.description);
     assert.equal(env.api.tick([]).events.length, 1);
@@ -75,7 +109,7 @@ test('list counts remain stable while scrolling and increase only for newly load
   env.api.tick([]); const button = env.elements.get('wx-liteapp-download'); assert.match(button.textContent, /（2）/);
   first.subTree.el.getBoundingClientRect = () => ({ left: 0, right: 200, top: -300, bottom: -100, width: 200, height: 200 });
   env.api.tick([]); assert.match(button.textContent, /（2）/);
-  click(button); click(row(env, '13912414394506545282'));
+  click(button); click(row(env, '13912414394506545282')); start(env);
   const event = env.api.tick([]).events[0]; assert.equal(event.record_id, '13912414394506545282');
   env.api.tick([{request_id:event.request_id,state:'completed'}]);
   env.card('15047332344195321148', 'ProfileFeedPreviewCard');
@@ -93,7 +127,8 @@ test('stale list controls cannot download reused, hidden, detached, masked or pr
     if (mode === 'detached') card.subTree.el.isConnected = false;
     if (mode === 'masked') card.props.mask = true;
     if (mode === 'route') env.window.location.pathname += '/changed';
-    item.onclick({ isTrusted: mode !== 'synthetic', preventDefault() {}, stopPropagation() {} });
+    item.onclick({ isTrusted: true, preventDefault() {}, stopPropagation() {} });
+    env.elements.get('batch-download-btn').onclick({ isTrusted: mode !== 'synthetic', preventDefault() {}, stopPropagation() {} });
     assert.equal(env.api.tick([]).events.length, 0, mode);
   }
 });
@@ -102,7 +137,7 @@ test('an active player takes priority over list cards; ambiguity never becomes a
   const env = environment(); const active = env.feed('15049519517188099393', true); env.card('13912414394506545282');
   env.api.tick([]); click(env.elements.get('wx-liteapp-download'));
   const event = env.api.tick([]).events[0]; assert.equal(event.record_id, active.props.feed.id);
-  assert.equal(env.elements.has('wx-liteapp-download-list'), false);
+  assert.equal(env.elements.has('wx-batch-download-ui'), false);
   const other = environment(); other.feed('15049519517188099393', true); other.feed('13912414394506545282', true); other.card('15047332344195321148');
   other.api.tick([]); assert.equal(other.elements.get('wx-liteapp-download').disabled, true);
 });
@@ -208,7 +243,7 @@ test('profile and collections reuse the legacy inline entry and dark list panel'
     const button=env.elements.get('wx-liteapp-download');
     assert.equal(button.parentElement,route === 'profile' ? env.actions : env.tabs.parentElement);
     assert.match(button.textContent,/批量下载/);
-    click(button); const panel=env.elements.get('wx-liteapp-download-list');
+    click(button); const panel=env.elements.get('wx-batch-download-ui');
     assert.match(panel.style.cssText,/background:#2b2b2b/);
     assert.match(panel.style.cssText,/width:450px/);
     assert.equal(env.api.tick([]).events.length,0);
@@ -218,10 +253,102 @@ test('profile and collections reuse the legacy inline entry and dark list panel'
 test('the list panel supports keyboard dismissal and restores focus to its entry', () => {
   const env=environment(); env.card('15049519517188099393'); env.api.tick([]);
   const button=env.elements.get('wx-liteapp-download'); click(button);
-  const panel=env.elements.get('wx-liteapp-download-list');
+  const panel=env.elements.get('wx-batch-download-ui');
   panel.onkeydown({key:'Escape',stopPropagation(){}});
-  assert.equal(env.elements.has('wx-liteapp-download-list'),false);
+  assert.equal(env.elements.has('wx-batch-download-ui'),false);
   assert.equal(button.attrs['aria-expanded'],'false');
   assert.equal(button.focused,true);
+  assert.equal(env.api.tick([]).events.length,0);
+});
+
+test('the complete legacy list renders covers, metadata, selection and working pagination', () => {
+  const env = environment(); env.window.location.pathname = env.window.location.pathname.replace('/home', '/profile');
+  for(let i=1;i<=51;i++) { const card=env.card(String(i)); const feed=card.props.feed; feed.objectDesc.media[0].thumbUrl='https://example.test/cover'+i+'.jpg'; feed.createtime=1700000000; }
+  env.api.tick([]); click(env.elements.get('wx-liteapp-download'));
+  const list=env.elements.get('batch-list');
+  assert.equal(list.children.length,50); assert.equal(list.querySelector('img').src,'https://example.test/cover1.jpg');
+  assert.match(list.children[0].textContent,/0:07/); assert.match(list.children[0].textContent,/@作者/);
+  for(const id of ['batch-prev-page','batch-next-page','batch-select-all','batch-download-btn','batch-force-redownload','batch-export-btn','batch-clear-btn']) assert.ok(env.elements.get(id),id);
+  const select=env.elements.get('batch-select-all'); select.checked=true; select.onchange();
+  assert.match(env.elements.get('batch-selected-count').textContent,/50/);
+  click(env.elements.get('batch-next-page')); assert.equal(list.children.length,1);
+  assert.equal(env.elements.get('batch-current-page').textContent,'2');
+  assert.match(env.elements.get('batch-selected-count').textContent,/50/);
+  assert.equal(env.api.tick([]).events.length,0,'selection and pagination never download');
+  env.card('52'); env.api.tick([]); assert.equal(env.elements.get('batch-current-page').textContent,'2');
+  assert.match(env.elements.get('batch-selected-count').textContent,/50/);
+});
+
+test('selected downloads advance only on terminal receipts and preserve force/cancellation', async () => {
+  const env=environment(); env.card('1'); env.card('2'); env.api.tick([]); click(env.elements.get('wx-liteapp-download'));
+  const all=env.elements.get('batch-select-all'); all.checked=true; all.onchange();
+  const force=env.elements.get('batch-force-redownload'); force.checked=true; force.onchange(); start(env);
+  const first=env.api.tick([]).events[0]; assert.equal(first.record_id,'1'); assert.equal(first.force_redownload,true);
+  env.api.tick([{request_id:first.request_id,state:'accepted'}]); await Promise.resolve();
+  assert.equal(env.api.tick([]).events.length,0);
+  env.api.tick([{request_id:first.request_id,state:'completed'}]); await Promise.resolve(); await Promise.resolve();
+  const second=env.api.tick([]).events[0]; assert.equal(second.record_id,'2');
+  click(env.elements.get('batch-cancel-btn'));
+  assert.equal(env.api.tick([]).events[0].cancel,true);
+  env.api.tick([{request_id:second.request_id,state:'cancelled'}]); await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+  assert.equal(env.api.tick([]).events.length,0);
+  assert.match(env.elements.get('batch-progress-text').textContent,/1\/2/);
+});
+
+test('late legacy bindings preserve trusted start and newly loaded cards remain selectable', () => {
+  const env=environment(true); env.card('1'); env.api.tick([]); click(env.elements.get('wx-liteapp-download'));
+  env.controlBindings.shift()(); // The original component binds controls after 100 ms.
+  env.card('2'); env.api.tick([]); click(row(env,'2'));
+  env.elements.get('batch-download-btn').onclick({isTrusted:false,preventDefault(){},stopPropagation(){}});
+  assert.equal(env.api.tick([]).events.length,0);
+  start(env); assert.equal(env.api.tick([]).events[0].record_id,'2');
+});
+
+test('clear and page changes never resurrect old selections or continue a previous batch', async () => {
+  const env=environment(); env.card('1'); env.card('2'); env.api.tick([]); click(env.elements.get('wx-liteapp-download'));
+  click(env.elements.get('batch-clear-btn')); env.api.tick([]);
+  assert.equal(env.elements.get('batch-list').querySelectorAll('input').length,0);
+  env.card('3'); env.api.tick([]);
+  assert.equal(env.elements.get('batch-list').querySelectorAll('input').length,1);
+  click(row(env,'3')); start(env); const first=env.api.tick([]).events[0];
+  env.window.location.search='?username=another'; env.api.tick([]);
+  const cancel=env.api.tick([]).events[0]; assert.equal(cancel.cancel,true);
+  env.api.tick([{request_id:first.request_id,state:'cancelled'}]); await Promise.resolve(); await Promise.resolve();
+  assert.equal(env.api.tick([]).events.length,0);
+});
+
+test('list metadata is text and runtime-only cyclic fields never enter the shared component', () => {
+  const env=environment(), card=env.card('1');
+  card.props.feed.runtime={feed:card.props.feed};
+  card.props.feed.contact.nickname='<img src=x onerror="bad()">';
+  env.api.tick([]); click(env.elements.get('wx-liteapp-download'));
+  assert.equal(env.elements.get('batch-list').querySelectorAll('img').length,0);
+  assert.match(env.elements.get('batch-list').textContent,/<img src=x/);
+  click(row(env,'1')); start(env);
+  assert.equal(JSON.parse(env.api.tick([]).events[0].raw).runtime,undefined);
+});
+
+test('large profile grids and thumbnail preview players do not hide the batch entry', () => {
+  for(const mode of ['large-grid','thumbnail-preview']) {
+    const env=environment(); env.window.location.pathname=env.window.location.pathname.replace('/home','/profile');
+    for(let id=1;id<=100;id++) {
+      const card=env.card(String(id),'ProfileFeedPreviewCard');
+      card.subTree.children=mode === 'large-grid' ? Array.from({length:60},()=>({children:[]})) :
+        [{component:{type:{name:'VideoPlayer'},props:{feed:card.props.obj,active:true},subTree:{el:card.subTree.el}}}];
+    }
+    env.api.tick([]); const button=env.elements.get('wx-liteapp-download');
+    assert.equal(button.disabled,false,mode); assert.match(button.textContent,/（100）/);
+    click(button); assert.equal(env.elements.get('batch-total-pages').textContent,'2');
+  }
+});
+
+test('the legacy export control retains the complete signed URL and exact string IDs', async () => {
+  const env=environment(), card=env.card('18446744073709551615');
+  card.props.feed.objectDesc.media[0].urlToken='token=value%2Fkept%26foo%3Dbar';
+  env.api.tick([]); click(env.elements.get('wx-liteapp-download')); click(env.elements.get('batch-export-btn'));
+  const entries=JSON.parse(await env.exported[0].text());
+  assert.equal(entries[0].id,'18446744073709551615');
+  assert.equal(entries[0].key,'18446744073709551615');
+  assert.equal(entries[0].url,'https://video.example/ordinary.mp4?token=value%2Fkept&foo=bar');
   assert.equal(env.api.tick([]).events.length,0);
 });

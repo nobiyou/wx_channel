@@ -45,7 +45,7 @@ func (app *App) startNativeCapture(parent context.Context) func() {
 			if err := store.PrepareDownload(request.RecordID, request.Raw, time.Now()); err != nil {
 				return err
 			}
-			_, err := downloader.Download(ctx, mcpserver.VideoDownloadRequest{RecordID: request.RecordID})
+			_, err := downloader.Download(ctx, mcpserver.VideoDownloadRequest{RecordID: request.RecordID, ForceRedownload: request.ForceRedownload})
 			return err
 		})
 	} else {
