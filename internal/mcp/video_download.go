@@ -71,6 +71,16 @@ func NewLocalVideoDownloader(deps VideoDownloaderDependencies) *LocalVideoDownlo
 }
 
 func (d *LocalVideoDownloader) Download(ctx context.Context, request VideoDownloadRequest) (VideoDownloadResult, error) {
+	return d.download(ctx, request, nil)
+}
+
+// DownloadCaptured accepts the app-validated current page selection. MCP callers
+// continue to use Download, which resolves its source only from the repository.
+func (d *LocalVideoDownloader) DownloadCaptured(ctx context.Context, record database.BrowseRecord, force bool) (VideoDownloadResult, error) {
+	return d.download(ctx, VideoDownloadRequest{RecordID: record.ID, ForceRedownload: force}, &record)
+}
+
+func (d *LocalVideoDownloader) download(ctx context.Context, request VideoDownloadRequest, captured *database.BrowseRecord) (VideoDownloadResult, error) {
 	if err := ctx.Err(); err != nil {
 		return VideoDownloadResult{}, err
 	}
@@ -88,10 +98,13 @@ func (d *LocalVideoDownloader) Download(ctx context.Context, request VideoDownlo
 		return VideoDownloadResult{}, errors.New("local_database_unavailable: the wx_channel database is not initialized")
 	}
 
-	browseRepo := database.NewBrowseHistoryRepository()
-	browse, err := browseRepo.GetByID(recordID)
-	if err != nil {
-		return VideoDownloadResult{}, errors.New("local_database_query_failed: cannot read the source record")
+	browse := captured
+	if browse == nil {
+		var err error
+		browse, err = database.NewBrowseHistoryRepository().GetByID(recordID)
+		if err != nil {
+			return VideoDownloadResult{}, errors.New("local_database_query_failed: cannot read the source record")
+		}
 	}
 	if browse == nil {
 		return VideoDownloadResult{}, errors.New("download_record_not_found: no matching browse record was found")
@@ -102,7 +115,18 @@ func (d *LocalVideoDownloader) Download(ctx context.Context, request VideoDownlo
 	}
 
 	downloadRepo := database.NewDownloadRecordRepository()
-	existing, err := downloadRepo.GetByVideoID(recordID)
+	format, downloadID := "original", recordID
+	if captured != nil && captured.FileFormat != "" && captured.FileFormat != "original" {
+		format = captured.FileFormat
+		downloadID += ":format:" + format
+	}
+	existing, err := downloadRepo.GetByID(downloadID)
+	if downloadID == recordID && err == nil && existing == nil {
+		existing, err = downloadRepo.GetByVideoID(recordID)
+		if existing != nil && strings.HasPrefix(existing.ID, recordID+":format:") {
+			existing = nil
+		}
+	}
 	if err != nil {
 		return VideoDownloadResult{}, errors.New("local_database_query_failed: cannot read the download record")
 	}
@@ -131,16 +155,21 @@ func (d *LocalVideoDownloader) Download(ctx context.Context, request VideoDownlo
 	}
 
 	filename, requiredSuffix := d.buildFilename(*browse)
+	if format != "original" {
+		suffix := "_" + utils.CleanFilenameForDownload(format+"_"+browse.Resolution)
+		filename = strings.TrimSuffix(filename, ".mp4") + suffix + ".mp4"
+		requiredSuffix += suffix
+	}
 	finalPath := utils.BuildDownloadFilePath(authorDir, filename, requiredSuffix)
 	tmpPath := utils.BuildTempDownloadPath(finalPath, recordID)
 	_ = os.Remove(tmpPath)
 
 	downloadRecord := existing
 	if downloadRecord == nil {
-		downloadRecord = &database.DownloadRecord{ID: recordID, VideoID: recordID}
+		downloadRecord = &database.DownloadRecord{ID: downloadID, VideoID: recordID}
 	}
 	if strings.TrimSpace(downloadRecord.ID) == "" {
-		downloadRecord.ID = recordID
+		downloadRecord.ID = downloadID
 	}
 	downloadRecord.VideoID = recordID
 	downloadRecord.Title = browse.Title
@@ -163,7 +192,7 @@ func (d *LocalVideoDownloader) Download(ctx context.Context, request VideoDownlo
 		return VideoDownloadResult{}, errors.New("download_record_save_failed: cannot create the download record")
 	}
 
-	normalizedURL, mode := handlers.NormalizeDownloadURL(videoURL, "original")
+	normalizedURL, mode := handlers.NormalizeDownloadURL(videoURL, format)
 	connections := 1
 	if d.cfg != nil && d.cfg.DownloadConnections > 0 {
 		connections = handlers.ResolveDownloadConnections(mode, d.cfg.DownloadConnections)

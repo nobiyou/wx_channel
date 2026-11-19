@@ -133,6 +133,19 @@ func TestLiveLiteAppSearchIntegration(t *testing.T) {
 				t.Fatalf("empty/repeated results: kind=%s page=%d", spec.kind, page)
 			}
 			t.Logf("LIVE_SEARCH_HTTP_OK kind=%s page=%d count=%d new=%d", spec.kind, page, len(items), added)
+			if spec.kind == "video" && page == 1 && os.Getenv("WX_CHANNEL_LIVE_LITEAPP_MEDIA") == "1" {
+				var sources struct {
+					Data struct {
+						Data struct {
+							Objects []json.RawMessage `json:"objectList"`
+						} `json:"data"`
+					} `json:"data"`
+				}
+				if err := json.Unmarshal(w.Body.Bytes(), &sources); err != nil {
+					t.Fatal(err)
+				}
+				verifyLiveLiteAppMediaOptions(t, ctx, cfg, dir, sources.Data.Data.Objects)
+			}
 			cursor = r.Data.Data.Cursor
 			if page == 1 && cursor == "" {
 				t.Fatal("search pagination cursor missing")

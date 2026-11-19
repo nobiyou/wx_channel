@@ -36,6 +36,8 @@ func pageScript() []byte {
 var searchPageSource []byte
 
 type PageDownload struct {
+	Action          string `json:"action,omitempty"`
+	FileFormat      string `json:"file_format,omitempty"`
 	RequestID       string `json:"request_id"`
 	RecordID        string `json:"record_id"`
 	Raw             string `json:"raw"`
@@ -232,6 +234,8 @@ func (b *Bridge) consumeEvent(raw []byte) error {
 		ForceRedownload bool   `json:"force_redownload"`
 		Cancel          bool   `json:"cancel"`
 		SourceURL       string `json:"source_url"`
+		Action          string `json:"action"`
+		FileFormat      string `json:"file_format"`
 	}
 	if json.Unmarshal(raw, &event) != nil {
 		return errors.New("invalid LiteApp helper protocol")
@@ -255,11 +259,11 @@ func (b *Bridge) consumeEvent(raw []byte) error {
 		return nil
 	}
 	if event.Kind == "page_download" {
-		if event.RequestID == "" || len(event.RequestID) > 100 || event.RecordID == "" || len(event.RecordID) > 32 || len(event.Raw) > 65536 || len(event.SourceURL) > 2048 {
+		if event.RequestID == "" || len(event.RequestID) > 100 || event.RecordID == "" || len(event.RecordID) > 32 || len(event.Raw) > 65536 || len(event.SourceURL) > 2048 || len(event.FileFormat) > 64 || (event.Action != "" && event.Action != "video" && event.Action != "cover") {
 			return errors.New("invalid LiteApp page request")
 		}
 		if b.pageRequest != nil {
-			b.pageRequest(PageDownload{RequestID: event.RequestID, RecordID: event.RecordID, Raw: event.Raw, ForceRedownload: event.ForceRedownload, Cancel: event.Cancel, SourceURL: event.SourceURL})
+			b.pageRequest(PageDownload{RequestID: event.RequestID, RecordID: event.RecordID, Raw: event.Raw, ForceRedownload: event.ForceRedownload, Cancel: event.Cancel, SourceURL: event.SourceURL, Action: event.Action, FileFormat: event.FileFormat})
 		}
 		return nil
 	}

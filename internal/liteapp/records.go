@@ -149,23 +149,27 @@ func NewStore() *Store { return &Store{repo: database.NewBrowseHistoryRepository
 
 // PrepareDownload admits only the exact feed captured by a page click. It never
 // chooses an item from the last API response or from the preloaded browse list.
-func (s *Store) PrepareDownload(request PageDownload, observed time.Time) error {
+func (s *Store) PrepareDownload(request PageDownload, observed time.Time) (*database.BrowseRecord, error) {
 	if request.RecordID == "" || len(request.Raw) > 65536 {
-		return errors.New("invalid LiteApp page selection")
+		return nil, errors.New("invalid LiteApp page selection")
 	}
 	records, err := DecodeResponse(request.Raw, observed)
 	if err != nil || len(records) != 1 || records[0].ID != request.RecordID {
-		return errors.New("LiteApp page selection does not match its video")
+		return nil, errors.New("LiteApp page selection does not match its video")
 	}
 	if request.SourceURL != "" {
 		source, err := finderPageURL(request.SourceURL)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		records[0].PageURL = source
 	}
+	selected, err := resolvePageOptions(request, *records[0])
+	if err != nil {
+		return nil, err
+	}
 	_, err = s.save(records)
-	return err
+	return selected, err
 }
 
 func (s *Store) Accept(raw string, observed time.Time) (int, error) {

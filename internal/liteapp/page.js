@@ -1,6 +1,6 @@
 (function (root) {
   'use strict';
-  const version = 6, key = '__wxChannelLiteAppPage';
+  const version = 7, key = '__wxChannelLiteAppPage';
   if (root[key]?.version === version) return;
   root[key]?.dispose();
   const document = root.document;
@@ -8,6 +8,7 @@
   const batch = root.__wxChannelLiteAppBatch;
   let button, label, status, lease, buttonMode, pending = null, pendingRecord, resolveDownload, sequence = 0, events = [], feedback = '', feedbackID = '', pendingPage = '', lastPage = '';
   const instance = Date.now().toString(36) + Math.random().toString(36).slice(2, 12);
+  let menu, menuFeed = '', menuPage = '', pendingAction = '';
   function supported() {
     const route = root.__wxChannelLiteAppRoute?.resolve(root.location);
     return !!route && ['home', 'feed', 'profile', 's', 'account/like'].includes(route.page) &&
@@ -63,9 +64,10 @@
   }
   function snapshot(feed) {
     const media = feed.objectDesc.media[0], part = {};
-    for (const name of ['url', 'urlToken', 'decodeKey', 'videoPlayLen', 'width', 'height', 'fileSize', 'cdnFileSize', 'thumbUrl', 'coverUrl']) {
+    for (const name of ['url', 'urlToken', 'decodeKey', 'videoPlayLen', 'width', 'height', 'fileSize', 'cdnFileSize', 'thumbUrl', 'coverUrl', 'fullUrl', 'fullURL', 'fullThumbUrl', 'fullWidth', 'fullHeight', 'fullFileSize', 'spec']) {
       if (media[name] !== undefined) part[name] = media[name];
     }
+    part.thumbUrl = media.thumbUrl || media.coverUrl || feed.thumbUrl || feed.coverUrl || '';
     const value = { id: feed.id, contact: { nickname: feed.contact?.nickname || '', username: feed.contact?.username || '' },
       objectDesc: { mediaType: 4, description: feed.objectDesc.description || '', media: [part] } };
     for (const name of ['likeCount', 'commentCount', 'favCount', 'forwardCount', 'createtime']) {
@@ -77,14 +79,41 @@
   function cancelDownload() {
     if (pending) events = [{ request_id: pending, record_id: pendingRecord, raw: '', cancel: true }];
   }
-  function request(feed, force = false) {
+  function hideMenu() { menu?.close(); menu = null; menuFeed = ''; }
+  function showMenu(feed) {
+    hideMenu();
+    const selectedPage = pageKey(), selectedID = feed.id, details = batch.describe(snapshot(feed));
+    const home = root.__wxChannelLiteAppRoute.resolve(root.location).page === 'home';
+    const tabName = home ? document.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.trim().slice(0,16) : '';
+    menuFeed = selectedID; menuPage = selectedPage;
+    function current() { const active = selection().feed; return pageKey() === selectedPage && active?.id === selectedID ? active : null; }
+    function download(action, fileFormat = '') {
+      const active = current();
+      if (active && !pending) request(active, false, { action, file_format: fileFormat });
+      else refresh();
+    }
+    menu = ui.showOptions({ ...details, anchor: button, trustedOnly: true,
+      title: tabName ? tabName + ' 下载选项' : '下载选项', description: tabName ? '可下载当前' + tabName + '视频' : '',
+      onVideo: spec => download('video', spec?.fileFormat || details.primaryFormat),
+      onCover: () => download('cover'),
+      onExport() {
+        const active = current(); if (!active) return;
+        const url = URL.createObjectURL(new Blob([snapshot(active)], {type:'application/json'}));
+        const link = document.createElement('a'); link.href = url; link.download = active.id + '_raw.json'; link.click(); URL.revokeObjectURL(url);
+      },
+      onClose() { button?.setAttribute('aria-expanded','false'); }
+    });
+    button.setAttribute('aria-expanded','true');
+  }
+  function request(feed, force = false, options = {}) {
     const raw = snapshot(feed);
     feedbackID = feed.id; feedback = ''; pendingPage = pageKey();
     if (raw.length > 65536) { feedback = '数据过大，请在助手下载'; refresh(); return Promise.resolve('failed'); }
     pending = instance + '-' + (++sequence);
     pendingRecord = feed.id;
+    pendingAction = options.action || 'video';
     const completion = new Promise(resolve => { resolveDownload = resolve; });
-    events.push({ request_id: pending, record_id: feed.id, raw, source_url: root.__wxChannelLiteAppRoute.resolve(root.location).url, force_redownload: force }); refresh();
+    events.push({ request_id: pending, record_id: feed.id, raw, source_url: root.__wxChannelLiteAppRoute.resolve(root.location).url, force_redownload: force, ...options }); refresh();
     return completion;
   }
   function renderPanel(cards) {
@@ -131,20 +160,21 @@
   function refresh() {
     if (pageKey() !== lastPage) { hidePanel(); feedback = ''; feedbackID = ''; lastPage = pageKey(); }
     const { feed, cards } = selection();
+    if (menu?.visible && (menuPage !== pageKey() || feed?.id !== menuFeed)) hideMenu();
     if (feed || !cards.length) hidePanel();
     else batch.sync(cards, pageKey());
     button.disabled = (!!pending && !batch.downloading) || (!feed && !cards.length);
-    const message = pending ? '下载中…' : feed && feedbackID === feed.id ? feedback : '';
+    const message = pending ? pendingAction === 'cover' ? '封面下载中…' : '下载中…' : feed && feedbackID === feed.id ? feedback : '';
     label.textContent = message || (cards.length ? '批量下载（' + cards.length + '）' : feed ? '下载当前视频' : '等待视频就绪');
     status.textContent = message;
     placeButton(!feed && (cards.length > 0 || /\/(profile|account\/like)$/.test(root.location.pathname)));
     button.setAttribute('aria-label', label.textContent);
-    button.setAttribute('aria-expanded', String(batch.visible));
+    button.setAttribute('aria-expanded', String(batch.visible || !!menu?.visible));
     button.title = message || (feed ? '下载：' + (feed.contact?.nickname || '') + ' / ' + (feed.objectDesc.description || '').slice(0, 100) : cards.length ? '选择当前页已加载的视频；滚动页面可加载更多' : '请停留在一个普通视频，等待加载完成');
     button.style.opacity = button.disabled ? '0.65' : '1';
   }
   function dispose() {
-    root.clearTimeout(lease); hidePanel(); button?.remove(); button = null; buttonMode = undefined; events = []; pending = null;
+    root.clearTimeout(lease); hideMenu(); hidePanel(); button?.remove(); button = null; buttonMode = undefined; events = []; pending = null;
     resolveDownload?.('cancelled'); resolveDownload = null;
     if (root[key] === api) delete root[key];
   }
@@ -160,7 +190,7 @@
         event.preventDefault(); event.stopPropagation();
         if ((pending && !batch.downloading) || !event.isTrusted) return;
         const { feed, cards } = selection();
-        if (feed) { if (!pending && !batch.downloading) request(feed); }
+        if (feed) { if (!pending && !batch.downloading) { if (menu?.visible) hideMenu(); else showMenu(feed); } }
         else if (cards.length) { if (batch.visible) batch.hide(); else renderPanel(cards); refresh(); }
         else refresh();
       };
@@ -174,7 +204,7 @@
         acknowledged.push(ack.request_id);
         events = [];
         pending = null;
-        feedback = pageKey() === pendingPage ? ack.state === 'completed' ? '✓ 已下载' : ack.state === 'cancelled' ? '已取消' : ack.state === 'busy' ? '助手忙，请重试' : '下载失败，点击重试' : '';
+        feedback = pageKey() === pendingPage ? ack.state === 'completed' ? pendingAction === 'cover' ? '✓ 封面已下载' : '✓ 已下载' : ack.state === 'cancelled' ? '已取消' : ack.state === 'busy' ? '助手忙，请重试' : '下载失败，点击重试' : '';
         const complete = resolveDownload; resolveDownload = null; complete?.(ack.state);
       }
     }

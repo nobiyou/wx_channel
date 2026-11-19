@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -148,6 +149,7 @@ func TestLiveLiteAppPageDownloadIntegration(t *testing.T) {
 	stop := app.startNativeCapture(ctx)
 	defer stop()
 	ready := false
+	verifyMedia := os.Getenv("WX_CHANNEL_LIVE_LITEAPP_MEDIA") == "1"
 	for ctx.Err() == nil {
 		status := app.RuntimeDiagnostics.Snapshot().NativeCapture
 		if status.PageButtons > 0 && !ready {
@@ -158,6 +160,7 @@ func TestLiveLiteAppPageDownloadIntegration(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		completed := 0
 		for _, record := range records {
 			if record.Status == database.DownloadStatusFailed {
 				t.Fatal("page download failed")
@@ -175,6 +178,10 @@ func TestLiveLiteAppPageDownloadIntegration(t *testing.T) {
 			if err != nil || string(header[4:8]) != "ftyp" {
 				t.Fatal("page click did not produce a decrypted MP4")
 			}
+			completed++
+			if verifyMedia {
+				continue
+			}
 			t.Logf("LIVE_NATIVE_PAGE_DOWNLOAD_OK bytes=%d", record.FileSize)
 			// Give the real page one receipt cycle before disposing its controls.
 			select {
@@ -182,6 +189,21 @@ func TestLiveLiteAppPageDownloadIntegration(t *testing.T) {
 			case <-time.After(2 * time.Second):
 			}
 			return
+		}
+		if verifyMedia && completed >= 2 {
+			covers, err := filepath.Glob(filepath.Join(dir, "*", "*.jpg"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(covers) > 0 {
+				data, err := os.ReadFile(covers[0])
+				if err != nil || !strings.HasPrefix(http.DetectContentType(data), "image/") {
+					t.Fatal("cover is not an image")
+				}
+				t.Logf("LIVE_NATIVE_PAGE_MEDIA_OK videos=%d covers=%d", completed, len(covers))
+				time.Sleep(2 * time.Second)
+				return
+			}
 		}
 		select {
 		case <-ctx.Done():

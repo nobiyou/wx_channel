@@ -50,14 +50,14 @@ func TestSelectedPageFeedMustMatchBeforeSaving(t *testing.T) {
 		{"another-feed", feedResponse},
 		{"18446744073709551615", `{"items":[` + strings.TrimPrefix(feedResponse, "{")},
 	} {
-		if err := store.PrepareDownload(PageDownload{RecordID: input.id, Raw: input.raw}, time.Now()); err == nil {
+		if _, err := store.PrepareDownload(PageDownload{RecordID: input.id, Raw: input.raw}, time.Now()); err == nil {
 			t.Fatal("unverified page selection accepted")
 		}
 	}
 	if count, _ := database.NewBrowseHistoryRepository().Count(); count != 0 {
 		t.Fatal("mismatched selection mutated browse records")
 	}
-	if err := store.PrepareDownload(PageDownload{RecordID: "18446744073709551615", Raw: feedResponse}, time.Now()); err != nil {
+	if _, err := store.PrepareDownload(PageDownload{RecordID: "18446744073709551615", Raw: feedResponse}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -127,5 +127,23 @@ func TestPageDownloadProtocolPreservesForceAndCancelOptions(t *testing.T) {
 		if !selected.ForceRedownload && !selected.Cancel {
 			t.Fatal("batch control options lost")
 		}
+	}
+}
+
+func TestPageDownloadProtocolPreservesMediaOptions(t *testing.T) {
+	bridge := New(Options{}, nil)
+	var selected PageDownload
+	bridge.pageRequest = func(request PageDownload) { selected = request }
+	for _, action := range []string{"video", "cover"} {
+		raw := `{"kind":"page_download","request_id":"option-1","record_id":"18446744073709551615","raw":"{}","action":"` + action + `","file_format":"xWT98"}`
+		if err := bridge.consume(strings.NewReader(raw)); err != nil {
+			t.Fatal(err)
+		}
+		if selected.Action != action || selected.FileFormat != "xWT98" {
+			t.Fatal("page media options were lost in the native bridge")
+		}
+	}
+	if err := bridge.consume(strings.NewReader(`{"kind":"page_download","request_id":"bad","record_id":"1","action":"arbitrary"}`)); err == nil {
+		t.Fatal("unknown media action accepted")
 	}
 }

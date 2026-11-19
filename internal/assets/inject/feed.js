@@ -581,121 +581,12 @@ function __handle_feed_download_click() {
 
 /** Feed页面下载选项菜单 */
 function __show_feed_download_options(profile) {
-  console.log('[feed.js] 显示下载选项菜单', profile);
-
-  // 移除已存在的菜单
-  var existingMenu = document.getElementById('wx-download-menu');
-  if (existingMenu) existingMenu.remove();
-  var existingOverlay = document.getElementById('wx-download-overlay');
-  if (existingOverlay) existingOverlay.remove();
-
-  var menu = document.createElement('div');
-  menu.id = 'wx-download-menu';
-  menu.style.cssText = __wxDownloadUI.menuStyle;
-
-  var title = profile.title || '未知视频';
-  var shortTitle = title.length > 30 ? title.substring(0, 30) + '...' : title;
-
-  var html = '';
-
-  // 标题栏
-  html += '<div style="padding:16px 20px;border-bottom:1px solid rgba(255,255,255,0.08);">';
-  html += '<div style="font-size:15px;font-weight:500;color:#fff;margin-bottom:8px;">下载选项</div>';
-  html += '<div style="font-size:13px;color:#999;line-height:1.4;">' + shortTitle + '</div>';
-  html += '</div>';
-
-  // 选项区域
-  html += '<div style="padding:16px 20px;">';
-
-  if (!__wx_channels_has_true_original__(profile)) {
-    html += '<div style="margin-bottom:12px;font-size:12px;color:#f0ad4e;line-height:1.4;">微信当前未返回原始流，默认使用最高可用画质。</div>';
-  }
-
-  // 视频下载选项
-  if (profile.spec && profile.spec.length > 0) {
-    html += '<div style="margin-bottom:12px;font-size:12px;color:#999;">选择画质:</div>';
-    html += '<div class="download-option" data-index="-1" style="padding:10px 16px;margin:8px 0;background:rgba(7,193,96,0.15);color:#07c160;border-radius:6px;cursor:pointer;text-align:center;transition:background 0.2s;font-size:13px;font-weight:500;">' + __wx_channels_primary_download_label__(profile) + '</div>';
-    profile.spec.forEach(function (spec, index) {
-      var label = spec.fileFormat || ('画质' + (index + 1));
-      if (spec.width && spec.height) {
-        label += ' (' + spec.width + 'x' + spec.height + ')';
-      }
-      html += '<div class="download-option" data-index="' + index + '" style="padding:10px 16px;margin:8px 0;background:rgba(255,255,255,0.08);border-radius:6px;cursor:pointer;text-align:center;transition:background 0.2s;font-size:13px;">' + label + '</div>';
-    });
-  } else {
-    html += '<div class="download-option" data-index="-1" style="padding:10px 16px;margin:8px 0;background:rgba(255,255,255,0.08);border-radius:6px;cursor:pointer;text-align:center;font-size:13px;">' + __wx_channels_primary_download_label__(profile) + '</div>';
-  }
-
-  // 封面下载
-  html += '<div class="download-cover" style="padding:10px 16px;margin:8px 0;background:rgba(7,193,96,0.15);color:#07c160;border-radius:6px;cursor:pointer;text-align:center;font-size:13px;font-weight:500;">下载封面</div>';
-  html += '<div class="export-raw-json" style="padding:10px 16px;margin:8px 0;background:rgba(255,255,255,0.08);border-radius:6px;cursor:pointer;text-align:center;font-size:13px;">导出原始JSON</div>';
-
-  html += '</div>';
-
-  // 底部按钮
-  html += '<div style="padding:12px 20px;border-top:1px solid rgba(255,255,255,0.08);">';
-  html += '<div class="close-menu" style="padding:8px;text-align:center;cursor:pointer;color:#999;font-size:13px;">取消</div>';
-  html += '</div>';
-
-  menu.innerHTML = html;
-  document.body.appendChild(menu);
-
-  var anchor = document.getElementById('wx-feed-download-icon');
-  if (anchor && anchor.getBoundingClientRect) {
-    var rect = anchor.getBoundingClientRect();
-    var menuWidth = 280;
-    var left = Math.max(16, Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 16));
-    var top = Math.max(56, rect.bottom + 12);
-    menu.style.left = left + 'px';
-    menu.style.top = top + 'px';
-  } else {
-    menu.style.top = '60px';
-    menu.style.right = '20px';
-  }
-
-  // 添加遮罩
-  var overlay = document.createElement('div');
-  overlay.id = 'wx-download-overlay';
-  overlay.style.cssText = 'position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:99998;';
-  document.body.appendChild(overlay);
-
-  function closeMenu() {
-    menu.remove();
-    overlay.remove();
-  }
-
-  // 绑定事件
-  menu.querySelectorAll('.download-option').forEach(function (el) {
-    el.onmouseover = function () { this.style.background = 'rgba(255,255,255,0.15)'; };
-    el.onmouseout = function () { this.style.background = 'rgba(255,255,255,0.08)'; };
-    el.onclick = function () {
-      var index = parseInt(this.getAttribute('data-index'));
-      var spec = index >= 0 && profile.spec ? profile.spec[index] : null;
-      closeMenu();
-      __wx_channels_handle_click_download__(spec);
-    };
+  return __wxDownloadUI.showOptions({
+    profile: profile, hasOriginal: __wx_channels_has_true_original__(profile), primaryLabel: __wx_channels_primary_download_label__(profile),
+    anchor: document.getElementById('wx-feed-download-icon'),
+    onVideo: __wx_channels_handle_click_download__, onCover: __wx_channels_handle_download_cover, onExport: __wx_channels_export_current_raw_json__
   });
-
-  var coverBtn = menu.querySelector('.download-cover');
-  coverBtn.onmouseover = function () { this.style.background = 'rgba(7,193,96,0.25)'; };
-  coverBtn.onmouseout = function () { this.style.background = 'rgba(7,193,96,0.15)'; };
-  coverBtn.onclick = function () {
-    closeMenu();
-    __wx_channels_handle_download_cover();
-  };
-
-  var exportRawBtn = menu.querySelector('.export-raw-json');
-  exportRawBtn.onmouseover = function () { this.style.background = 'rgba(255,255,255,0.15)'; };
-  exportRawBtn.onmouseout = function () { this.style.background = 'rgba(255,255,255,0.08)'; };
-  exportRawBtn.onclick = function () {
-    closeMenu();
-    __wx_channels_export_current_raw_json__();
-  };
-
-  menu.querySelector('.close-menu').onclick = closeMenu;
-  overlay.onclick = closeMenu;
 }
-
 /** Feed页面按钮注入入口 */
 async function __insert_download_btn_to_feed_page() {
   console.log('[feed.js] 开始注入Feed页面按钮到顶部工具栏...');

@@ -40,7 +40,7 @@ function environment(deferControls = false) {
     querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
     querySelectorAll(selector) {
       const found = [], queue = [...this.children];
-      for (const child of queue) { if (selector === child.tagName || selector === '#' + child.id || selector === 'input[type="checkbox"]' && child.tagName === 'input' && child.type === 'checkbox') found.push(child); queue.push(...child.children); }
+      for (const child of queue) { if (selector === child.tagName || selector === '#' + child.id || selector.startsWith('.') && (child.class || child.className || '').split(/\s+/).includes(selector.slice(1)) || selector === 'input[type="checkbox"]' && child.tagName === 'input' && child.type === 'checkbox') found.push(child); queue.push(...child.children); }
       return found;
     }
     get textContent() { return (this.text || '') + this.children.map(child => child.textContent).join(''); }
@@ -88,6 +88,58 @@ function environment(deferControls = false) {
 const click = element => element.onclick({ isTrusted: true, preventDefault() {}, stopPropagation() {} });
 const row = (env, id) => env.elements.get('batch-list')?.children.find(item => item.querySelector('input').dataset.videoId === id);
 const start = env => click(env.elements.get('batch-download-btn'));
+const choosePrimary = env => click(env.elements.get('wx-download-menu').querySelector('.download-option'));
+
+test('home and detail open the legacy options menu before choosing a video format or cover', () => {
+  for (const route of ['home', 'feed']) {
+    const env = environment(); env.window.location.pathname = env.window.location.pathname.replace('/home', '/' + route);
+    const component = env.feed('18446744073709551615', true), media = component.props.feed.objectDesc.media[0];
+    media.spec = [{fileFormat:'xWT111',width:1080,height:1920,videoBitrate:2000},{fileFormat:'xWT98',width:720,height:1280,videoBitrate:1000}];
+    media.thumbUrl = 'https://example.test/cover.jpg';
+    env.api.tick([]); click(env.elements.get('wx-liteapp-download'));
+    assert.equal(env.api.tick([]).events.length, 0, 'opening options must not download');
+    const menu = env.elements.get('wx-download-menu'); assert.ok(menu);
+    assert.match(menu.style.cssText, /background:#2b2b2b/);
+    assert.match(menu.textContent, /xWT111.*1080x1920/s);
+    assert.match(menu.textContent, /xWT98.*720x1280/s);
+    assert.match(menu.textContent, /下载封面/);
+    click(menu.querySelectorAll('.download-option')[2]);
+    const event = env.api.tick([]).events[0];
+    assert.equal(event.file_format, 'xWT98'); assert.equal(event.action, 'video');
+    assert.equal(JSON.parse(event.raw).objectDesc.media[0].spec.length, 2);
+  }
+});
+
+test('cover actions and explicit originals retain their own type and completion feedback', () => {
+  for (const action of ['cover','original']) {
+    const env=environment(), component=env.feed('18446744073709551615',true);
+    component.props.feed.objectDesc.media[0].fullUrl='https://example.test/original';
+    env.api.tick([]); click(env.elements.get('wx-liteapp-download'));
+    const menu=env.elements.get('wx-download-menu');
+    if(action==='cover') click(menu.querySelector('.download-cover')); else choosePrimary(env);
+    const event=env.api.tick([]).events[0];
+    assert.equal(event.action,action==='cover'?'cover':'video');
+    assert.equal(event.file_format,action==='cover'?'':'original');
+    env.api.tick([{request_id:event.request_id,state:'completed'}]);
+    assert.match(env.elements.get('wx-liteapp-download').textContent,action==='cover'?/封面已下载/:/已下载/);
+  }
+});
+
+test('stale and synthetic options cannot download a different video; Escape restores focus', () => {
+  for (const mode of ['slide','route','hidden','synthetic','escape']) {
+    const env=environment(), old=env.feed('1',true), next=env.feed('2',false);
+    env.api.tick([]); const button=env.elements.get('wx-liteapp-download'); click(button);
+    const menu=env.elements.get('wx-download-menu'), choice=menu.querySelector('.download-option');
+    if(mode==='slide') {old.props.active=false; next.props.active=true;}
+    if(mode==='route') env.window.location.pathname+='/changed';
+    if(mode==='hidden') env.window.document.visibilityState='hidden';
+    if(mode==='escape') menu.onkeydown({key:'Escape',preventDefault(){},stopPropagation(){}});
+    choice.onclick({isTrusted:mode!=='synthetic',preventDefault(){},stopPropagation(){}});
+    assert.equal(env.api.tick([]).events.length,0,mode);
+    if(mode!=='synthetic') assert.equal(env.elements.has('wx-download-menu'),false,mode);
+    if(mode==='escape') assert.equal(button.focused,true);
+  }
+});
 
 test('profile and collection lists download only the explicitly chosen loaded card', () => {
   for (const name of ['ProfileFeedPreviewCard', 'FinderFeedCard']) {
@@ -137,6 +189,7 @@ test('stale list controls cannot download reused, hidden, detached, masked or pr
 test('an active player takes priority over list cards; ambiguity never becomes a list download', () => {
   const env = environment(); const active = env.feed('15049519517188099393', true); env.card('13912414394506545282');
   env.api.tick([]); click(env.elements.get('wx-liteapp-download'));
+  choosePrimary(env);
   const event = env.api.tick([]).events[0]; assert.equal(event.record_id, active.props.feed.id);
   assert.equal(env.elements.has('wx-batch-download-ui'), false);
   const other = environment(); other.feed('15049519517188099393', true); other.feed('13912414394506545282', true); other.card('15047332344195321148');
@@ -145,7 +198,7 @@ test('an active player takes priority over list cards; ambiguity never becomes a
 
 test('a previous video completion never marks the newly selected video as downloaded', () => {
   const env = environment(), old = env.feed('15049519517188099393', true), next = env.feed('13912414394506545282', false);
-  env.api.tick([]); click(env.elements.get('wx-liteapp-download')); const event = env.api.tick([]).events[0];
+  env.api.tick([]); click(env.elements.get('wx-liteapp-download')); choosePrimary(env); const event = env.api.tick([]).events[0];
   old.props.active = false; next.props.active = true; env.api.tick([]);
   env.api.tick([{request_id:event.request_id,state:'completed'}]);
   assert.doesNotMatch(env.elements.get('wx-liteapp-download').textContent, /已下载/);
@@ -168,6 +221,7 @@ test('click selects the active component now, preserving uint64 strings', () => 
   const button = env.elements.get('wx-liteapp-download');
   old.props.active = false; next.props.active = true;
   button.onclick({ isTrusted: true, preventDefault() {}, stopPropagation() {} });
+  choosePrimary(env);
   const result = env.api.tick([]);
   assert.equal(result.events.length, 1);
   const selected = JSON.parse(result.events[0].raw);
@@ -196,7 +250,7 @@ test('re-injection, acknowledgement, duplicate click and lease expiry are bounde
   vm.runInNewContext(fs.readFileSync(`${__dirname}/page.js`, 'utf8'), { globalThis: env.window, URL, Map, Set });
   assert.equal(env.window.__wxChannelLiteAppPage, env.api);
   const button = env.elements.get('wx-liteapp-download');
-  const click = () => button.onclick({ isTrusted: true, preventDefault() {}, stopPropagation() {} });
+  const click = () => { button.onclick({ isTrusted: true, preventDefault() {}, stopPropagation() {} }); if (env.elements.has('wx-download-menu')) choosePrimary(env); };
   click(); click();
   const { events } = env.api.tick([]); assert.equal(events.length, 1);
   env.api.tick([{ request_id: 'unrelated', state: 'completed' }]); assert.equal(button.disabled, true);
@@ -210,6 +264,7 @@ test('click remains deliverable until acknowledged; receipt never claims complet
   const env = environment(); env.feed('15057476606392475199', true); env.api.tick([]);
   const button = env.elements.get('wx-liteapp-download');
   button.onclick({ isTrusted: true, preventDefault() {}, stopPropagation() {} });
+  choosePrimary(env);
   const first = env.api.tick([]).events[0];
   assert.equal(env.api.tick([]).events[0].request_id, first.request_id);
   assert.equal(env.api.tick([{request_id:first.request_id,state:'accepted'}]).events.length,0);
@@ -230,7 +285,7 @@ test('home and detail reuse the legacy header icon and keep it during download f
     if(route === 'home') { assert.equal(button.style.left,'872px'); assert.equal(button.style.top,'16px'); }
     else assert.equal(button.parentElement,env.toolbar);
     const icon=button.innerHTML.match(/<svg.*?<\/svg>/)[0];
-    click(button); const event=env.api.tick([]).events[0];
+    click(button); choosePrimary(env); const event=env.api.tick([]).events[0];
     env.api.tick([{request_id:event.request_id,state:'failed'}]);
     assert.equal(button.innerHTML.match(/<svg.*?<\/svg>/)[0],icon);
     assert.match(button.attrs['aria-label'],/重试/);
@@ -365,6 +420,7 @@ test('download controls discover different Finder application IDs and bind click
       const button=env.elements.get('wx-liteapp-download'); assert.equal(button.disabled,false);
       click(button);
       if(route==='profile'||route==='account/like') { click(row(env,'18446744073709551615')); start(env); }
+      else choosePrimary(env);
       assert.equal(env.api.tick([]).events[0].source_url,env.window.location.origin+env.window.location.pathname);
     }
   }

@@ -1,7 +1,7 @@
 // The embedded placeholder is replaced with the original batch component.
 (function (root) {
   'use strict';
-  const version = 1;
+  const version = 2;
   if (root.__wxChannelLiteAppBatch?.version === version) return;
   root.__wxChannelLiteAppBatch?.dispose();
   const window = root, document = root.document, location = root.location, navigator = root.navigator;
@@ -15,11 +15,17 @@
   /*__WX_BATCH_DOWNLOAD_JS__*/
   const __wx_batch_download_manager__ = window.__wx_batch_download_manager__;
   const manager = __wx_batch_download_manager__;
+  function describe(raw) {
+    const source = JSON.parse(raw), media = source.objectDesc.media[0];
+    const profile = { ...source, media, spec: media.spec || [], title: source.objectDesc.description || '无标题',
+      url: __wx_channels_join_video_url_parts__(media.url,media.urlToken), key: media.decodeKey || '', thumbUrl: media.thumbUrl || media.coverUrl || '' };
+    const hasOriginal = __wx_channels_has_true_original__(profile);
+    return { profile, hasOriginal, primaryLabel: __wx_channels_primary_download_label__(profile),
+      primaryFormat: hasOriginal ? 'original' : __wx_channels_get_best_available_spec__(profile)?.fileFormat || 'original' };
+  }
   function videos(cards) {
     return cards.map(({ feed, component }) => {
-      const source = JSON.parse(handlers.snapshot(feed)), media = source.objectDesc.media[0];
-      const video = { ...source, type: 'media', title: source.objectDesc.description || '无标题',
-        url: __wx_channels_join_video_url_parts__(media.url, media.urlToken), key: media.decodeKey || '', thumbUrl: media.thumbUrl || media.coverUrl || feed.thumbUrl || feed.coverUrl || '',
+      const video = { ...describe(handlers.snapshot(feed)).profile, type: 'media',
         createtime: feed.createtime || feed.createTime || 0 };
       Object.defineProperty(video, '__component', { value: component });
       return video;
@@ -99,6 +105,6 @@
     panel()?.remove(); notice = null; seen.clear();
     document.removeEventListener('wx_download_progress', __handle_download_progress__);
   }
-  root.__wxChannelLiteAppBatch = { version, show, sync, hide, dispose,
+  root.__wxChannelLiteAppBatch = { version, show, sync, hide, dispose, describe,
     get visible() { return manager.isVisible; }, get downloading() { return manager.isDownloading; } };
 })(globalThis);

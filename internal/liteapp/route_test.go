@@ -48,7 +48,7 @@ func TestPageDownloadSavesObservedSourceAndPreloadsPreserveIt(t *testing.T) {
 	t.Cleanup(func() { database.Close() })
 	store, repo := NewStore(), database.NewBrowseHistoryRepository()
 	request := PageDownload{RecordID: "18446744073709551615", Raw: feedResponse, SourceURL: "https://example.com/private"}
-	if err := store.PrepareDownload(request, time.Now()); err == nil {
+	if _, err := store.PrepareDownload(request, time.Now()); err == nil {
 		t.Fatal("invalid source accepted")
 	}
 	if count, err := repo.Count(); err != nil || count != 0 {
@@ -75,7 +75,7 @@ func TestPageDownloadSavesObservedSourceAndPreloadsPreserveIt(t *testing.T) {
 	}
 	want := PageURL + "/a/finder/wxaliteclient_v2-2026/pages/lite/profile"
 	request.SourceURL = want + "?session=private#private"
-	if err := store.PrepareDownload(request, time.Now()); err != nil {
+	if _, err := store.PrepareDownload(request, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 2; i++ {

@@ -1,9 +1,9 @@
 param([string]$OutputDir = '', [string]$NativeDLL = '')
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
-if (-not $OutputDir) { $OutputDir = Join-Path $repoRoot 'release\v5.7.20-liteapp-embedded-test-20261119' }
+if (-not $OutputDir) { $OutputDir = Join-Path $repoRoot 'release\v5.7.20-liteapp-embedded-menu-test-20261119' }
 $OutputDir = [IO.Path]::GetFullPath($OutputDir)
-$name = 'wx_channel_v5.7.20_liteapp_embedded_test_20261119_win64'
+$name = 'wx_channel_v5.7.20_liteapp_embedded_menu_test_20261119_win64'
 $package = Join-Path $OutputDir $name
 if (Test-Path -LiteralPath $package) { throw 'Package directory already exists; choose a new output directory' }
 $utf8 = [Text.UTF8Encoding]::new($false)
@@ -64,22 +64,12 @@ allowed_origins:
   - 'https://mp.weixin.qq.com'
 '@
 [IO.File]::WriteAllText((Join-Path $package 'config.yaml'), $config + "`r`n", $utf8)
-$launcher = @'
-@echo off
-setlocal
-cd /d "%~dp0"
-"%~dp0wx_channel_liteapp_test.exe" --config "%~dp0config.yaml" %*
-set "test_result=%errorlevel%"
-if not "%test_result%"=="0" pause
-exit /b %test_result%
-'@
-[IO.File]::WriteAllText((Join-Path $package 'start-test.cmd'), ($launcher -replace "`r?`n","`r`n") + "`r`n", [Text.Encoding]::ASCII)
 $metadata = [ordered]@{
     name = $name; source_commit = $commit.Trim(); source_dirty = $true
     platform = 'windows/amd64'; transport = 'native-dll'; compiler = 'MSVC /MT'
     dll_embedded = $true; embedded_dll_sha256 = $nativeHash
     python_required = $false; frida_required = $false
-    entrypoint = 'start-test.cmd'; config = 'config.yaml'
+    entrypoint = 'wx_channel_liteapp_test.exe'; config = 'config.yaml'
     supported_flue_sha256 = '852ace3fc1d2d865ac99f3b87bf83c28595a5076577ce498801a9eab2b74fe48'
 }
 [IO.File]::WriteAllText((Join-Path $package 'build-info.json'), ($metadata | ConvertTo-Json) + "`r`n", $utf8)
