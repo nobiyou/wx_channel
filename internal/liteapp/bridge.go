@@ -234,24 +234,25 @@ func (b *Bridge) consume(input io.Reader) error {
 
 func (b *Bridge) consumeEvent(raw []byte) error {
 	var event struct {
-		Kind            string `json:"kind"`
-		PID             int    `json:"pid"`
-		Raw             string `json:"raw"`
-		ObservedAt      string `json:"observed_at"`
-		ReadFailures    int    `json:"read_failures"`
-		Mounted         int    `json:"mounted"`
-		RequestID       string `json:"request_id"`
-		RecordID        string `json:"record_id"`
-		Candidates      int    `json:"candidates"`
-		Executions      int    `json:"executions"`
-		SearchReady     int    `json:"search_ready"`
-		CommentsReady   int    `json:"comments_ready"`
-		Error           string `json:"error"`
-		ForceRedownload bool   `json:"force_redownload"`
-		Cancel          bool   `json:"cancel"`
-		SourceURL       string `json:"source_url"`
-		Action          string `json:"action"`
-		FileFormat      string `json:"file_format"`
+		Kind            string        `json:"kind"`
+		PID             int           `json:"pid"`
+		Raw             string        `json:"raw"`
+		ObservedAt      string        `json:"observed_at"`
+		ReadFailures    int           `json:"read_failures"`
+		Mounted         int           `json:"mounted"`
+		RequestID       string        `json:"request_id"`
+		RecordID        string        `json:"record_id"`
+		Candidates      int           `json:"candidates"`
+		Executions      int           `json:"executions"`
+		SearchReady     int           `json:"search_ready"`
+		CommentsReady   int           `json:"comments_ready"`
+		Error           string        `json:"error"`
+		ForceRedownload bool          `json:"force_redownload"`
+		Cancel          bool          `json:"cancel"`
+		SourceURL       string        `json:"source_url"`
+		Action          string        `json:"action"`
+		FileFormat      string        `json:"file_format"`
+		Activity        *pageActivity `json:"activity"`
 	}
 	if json.Unmarshal(raw, &event) != nil {
 		return errors.New("invalid LiteApp helper protocol")
@@ -281,6 +282,17 @@ func (b *Bridge) consumeEvent(raw []byte) error {
 		if b.pageRequest != nil {
 			b.pageRequest(PageDownload{RequestID: event.RequestID, RecordID: event.RecordID, Raw: event.Raw, ForceRedownload: event.ForceRedownload, Cancel: event.Cancel, SourceURL: event.SourceURL, Action: event.Action, FileFormat: event.FileFormat})
 		}
+		return nil
+	}
+	if event.Kind == "page_activity" {
+		if event.Activity == nil {
+			return errors.New("missing LiteApp page activity")
+		}
+		activity, err := normalizePageActivity(*event.Activity)
+		if err != nil {
+			return err
+		}
+		logPageActivity(activity)
 		return nil
 	}
 	if event.Kind == "search_response" {

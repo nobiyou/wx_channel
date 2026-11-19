@@ -1,6 +1,6 @@
 (function (root) {
   'use strict';
-  const version = 9, key = '__wxChannelLiteAppPage';
+  const version = 10, key = '__wxChannelLiteAppPage';
   if (root[key]?.version === version) return;
   root[key]?.dispose();
   const document = root.document;
@@ -63,17 +63,26 @@
     if (hasPlayer) return { feed: candidates.size === 1 ? candidates.values().next().value : null, cards: [] };
     return { feed: null, cards: Array.from(cards.values()) };
   }
+  function feedTitle(feed) {
+    // Match WXU.format_feed's title cleanup before passing it to the backend.
+    const title = document.createElement('template');
+    title.innerHTML = feed.objectDesc.description || '';
+    return (title.content?.textContent || title.textContent || title.innerText || '').trim();
+  }
+  function pageActivity(feed) {
+    const route = root.__wxChannelLiteAppRoute?.resolve(root.location);
+    if (!route || document.visibilityState !== 'visible' || (!feed && ['home','feed'].includes(route.page))) return null;
+    return { record_id: feed?.id || '', title: feed ? feedTitle(feed).slice(0,300) : '',
+      author: feed ? String(feed.contact?.nickname || '').slice(0,120) : '', source_url: route.url };
+  }
   function snapshot(feed) {
     const media = feed.objectDesc.media[0], part = {};
-    // Match WXU.format_feed's title cleanup before passing it to the backend.
-    const title = document.createElement('div');
-    title.innerHTML = feed.objectDesc.description || '';
     for (const name of ['url', 'urlToken', 'decodeKey', 'videoPlayLen', 'width', 'height', 'fileSize', 'cdnFileSize', 'thumbUrl', 'coverUrl', 'fullUrl', 'fullURL', 'fullThumbUrl', 'fullWidth', 'fullHeight', 'fullFileSize', 'spec']) {
       if (media[name] !== undefined) part[name] = media[name];
     }
     part.thumbUrl = media.thumbUrl || media.coverUrl || feed.thumbUrl || feed.coverUrl || '';
     const value = { id: feed.id, contact: { nickname: feed.contact?.nickname || '', username: feed.contact?.username || '' },
-      objectDesc: { mediaType: 4, description: (title.textContent || title.innerText || '').trim(), media: [part] } };
+      objectDesc: { mediaType: 4, description: feedTitle(feed), media: [part] } };
     for (const name of ['likeCount', 'commentCount', 'favCount', 'forwardCount', 'createtime']) {
       if (feed[name] !== undefined) value[name] = feed[name];
     }
@@ -178,6 +187,7 @@
     button.setAttribute('aria-expanded', String(batch.visible || !!menu?.visible));
     button.title = message || (feed ? '下载：' + (feed.contact?.nickname || '') + ' / ' + (feed.objectDesc.description || '').slice(0, 100) : cards.length ? '选择当前页已加载的视频；滚动页面可加载更多' : '请停留在一个普通视频，等待加载完成');
     button.style.opacity = button.disabled ? '0.65' : '1';
+    return { feed, cards };
   }
   function dispose() {
     commentControl.dispose();
@@ -215,10 +225,10 @@
         const complete = resolveDownload; resolveDownload = null; complete?.(ack.state);
       }
     }
-    refresh(); root.clearTimeout(lease); lease = root.setTimeout(dispose, 7000);
+    const current = refresh(); root.clearTimeout(lease); lease = root.setTimeout(dispose, 7000);
     const outgoing = events.slice();
     const comments = commentControl.tick(acknowledgements);
-    return { version, mounted: true, events: [...outgoing,...comments.events], acknowledged: [...acknowledged,...comments.acknowledged] };
+    return { version, mounted: true, activity: pageActivity(current.feed), events: [...outgoing,...comments.events], acknowledged: [...acknowledged,...comments.acknowledged] };
   }
   const api = { version, tick, dispose };
   root[key] = api;

@@ -180,7 +180,7 @@ func (s *Store) PrepareDownload(request PageDownload, observed time.Time) (*data
 	if err != nil {
 		return nil, err
 	}
-	_, err = s.save(records)
+	_, err = s.save(records, false)
 	return selected, err
 }
 
@@ -189,10 +189,10 @@ func (s *Store) Accept(raw string, observed time.Time) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	return s.save(records)
+	return s.save(records, true)
 }
 
-func (s *Store) save(records []*database.BrowseRecord) (int, error) {
+func (s *Store) save(records []*database.BrowseRecord, logCaptures bool) (int, error) {
 	if database.GetDB() == nil {
 		return 0, errors.New("LiteApp browse database is unavailable")
 	}
@@ -220,6 +220,9 @@ func (s *Store) save(records []*database.BrowseRecord) (int, error) {
 		}
 		if err != nil {
 			return i, errors.New("save LiteApp browse record failed")
+		}
+		if logCaptures && existing == nil {
+			logCapturedVideo(record)
 		}
 	}
 	return len(records), nil

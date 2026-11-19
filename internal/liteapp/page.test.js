@@ -91,6 +91,44 @@ const row = (env, id) => env.elements.get('batch-list')?.children.find(item => i
 const start = env => click(env.elements.get('batch-download-btn'));
 const choosePrimary = env => click(env.elements.get('wx-download-menu').querySelector('.download-option'));
 
+test('activity reports only the visible unique player with bounded metadata and no media credentials', () => {
+  const env = environment(), first = env.feed('18446744073709551615', true);
+  const next = env.feed('18446744073709551613', false);
+  first.props.feed.objectDesc.description = '  <em>当前视频</em>  ';
+  first.props.feed.objectNonceId = 'private-nonce';
+  env.window.location.search = '?token=private-query';
+  let result = env.api.tick([]);
+  assert.equal(result.activity.record_id, first.props.feed.id);
+  assert.equal(result.activity.title, '当前视频');
+  assert.equal(result.activity.author, '作者');
+  assert.equal(result.events.length, 0, 'activity must not create a download');
+  const serialized = JSON.stringify(result.activity);
+  for (const secret of ['decodeKey', 'urlToken', 'ordinary.mp4', 'private-nonce', 'private-query']) assert.equal(serialized.includes(secret), false);
+  first.props.active = false; next.props.active = true;
+  assert.equal(env.api.tick([]).activity.record_id, next.props.feed.id);
+  first.props.active = true;
+  assert.equal(env.api.tick([]).activity, null, 'ambiguous players must not become a browse claim');
+  next.props.active = false; env.window.document.visibilityState = 'hidden';
+  assert.equal(env.api.tick([]).activity, null, 'hidden page must not report a browse');
+  env.window.document.visibilityState = 'visible'; first.props.feed.objectDesc.description = '长'.repeat(10000);
+  first.props.feed.contact.nickname = '作'.repeat(10000);
+  result = env.api.tick([]);
+  assert.ok(result.activity.title.length <= 300 && result.activity.author.length <= 120);
+});
+
+test('activity reports list navigation without treating preview cards or loading players as viewed videos', () => {
+  const loading = environment();
+  assert.equal(loading.api.tick([]).activity, null);
+  const env = environment();
+  env.window.location.pathname = env.window.location.pathname.replace('/home', '/profile');
+  env.card('18446744073709551615', 'ProfileFeedPreviewCard');
+  const result = env.api.tick([]);
+  assert.equal(result.activity.record_id, '');
+  assert.equal(result.activity.title, '');
+  assert.ok(result.activity.source_url.endsWith('/profile'));
+  assert.equal(result.events.length, 0);
+});
+
 test('detail restores comment export beside download with exact clicked identity and independent receipts', () => {
   const env=environment(); env.window.location.pathname=env.window.location.pathname.replace('/home','/feed');
   const active=env.feed('18446744073709551615',true); active.props.feed.objectNonceId='nonce-exact';

@@ -35,6 +35,7 @@ type nativePage struct {
 	due, searchSeen     time.Time
 	active, searchReady bool
 	commentsReady       bool
+	activityKey         string
 	cancelled           []string
 }
 type nativePageCall struct {
@@ -156,6 +157,7 @@ func (p *nativePages) result(raw string, now time.Time) error {
 			Mounted      bool           `json:"mounted"`
 			Events       []PageDownload `json:"events"`
 			Acknowledged []string       `json:"acknowledged"`
+			Activity     *pageActivity  `json:"activity"`
 			Search       struct {
 				Ready         bool `json:"ready"`
 				CommentsReady bool `json:"comments_ready"`
@@ -210,6 +212,22 @@ func (p *nativePages) result(raw string, now time.Time) error {
 		}
 	}
 	if !p.stopping && reply.Result.Mounted {
+		if page := p.pages[call.page]; page != nil && reply.Result.Activity != nil {
+			activity, err := normalizePageActivity(*reply.Result.Activity)
+			if err != nil {
+				return err
+			}
+			key := activity.SourceURL + "\x00" + activity.RecordID
+			if key != page.activityKey {
+				if err := p.emit(struct {
+					Kind     string       `json:"kind"`
+					Activity pageActivity `json:"activity"`
+				}{Kind: "page_activity", Activity: activity}); err != nil {
+					return err
+				}
+				page.activityKey = key
+			}
+		}
 		for _, event := range reply.Result.Events {
 			if err := p.emit(struct {
 				Kind string `json:"kind"`
@@ -217,6 +235,11 @@ func (p *nativePages) result(raw string, now time.Time) error {
 			}{Kind: "page_download", PageDownload: event}); err != nil {
 				return err
 			}
+		}
+	}
+	if !reply.Result.Mounted {
+		if page := p.pages[call.page]; page != nil {
+			page.activityKey = ""
 		}
 	}
 	return nil
