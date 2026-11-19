@@ -17,7 +17,7 @@ func (app *App) startNativeCapture(parent context.Context) func() {
 	store := liteapp.NewStore()
 	bridge := liteapp.New(app.LiteAppOptions, store.Accept)
 	app.RuntimeDiagnostics.SetNativeCaptureProvider(bridge.Snapshot)
-	if app.LiteAppOptions.Python == "" {
+	if app.LiteAppOptions.DLL == "" {
 		return func() {}
 	}
 	removeSearch := func() {}

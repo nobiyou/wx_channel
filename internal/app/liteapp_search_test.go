@@ -44,8 +44,8 @@ func TestLiteAppSearchRequestAcceptsExistingCallers(t *testing.T) {
 // Opt-in: exercises the real app startup and unchanged HTTP search handlers,
 // through the private helper pipe and native page's original finderSearch.
 func TestLiveLiteAppSearchIntegration(t *testing.T) {
-	python, frida := os.Getenv("WX_CHANNEL_LIVE_LITEAPP_PYTHON"), os.Getenv("WX_CHANNEL_LIVE_LITEAPP_FRIDA")
-	if python == "" || frida == "" {
+	dll := os.Getenv("WX_CHANNEL_LIVE_LITEAPP_DLL")
+	if dll == "" {
 		t.Skip("requires authorized local LiteApp runtime")
 	}
 	dir := os.Getenv("WX_CHANNEL_LIVE_LITEAPP_OUTPUT")
@@ -61,7 +61,7 @@ func TestLiveLiteAppSearchIntegration(t *testing.T) {
 	defer database.Close()
 	cfg := &config.Config{Port: 2125, DownloadsDir: dir}
 	hub := websocket.NewHub()
-	app := &App{Cfg: cfg, WSHub: hub, LiteAppOptions: liteapp.Options{Python: python, FridaDir: frida}, RuntimeDiagnostics: api.NewRuntimeDiagnostics(cfg)}
+	app := &App{Cfg: cfg, WSHub: hub, LiteAppOptions: liteapp.Options{DLL: dll}, RuntimeDiagnostics: api.NewRuntimeDiagnostics(cfg)}
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
 	defer cancel()
 	stop := app.startNativeCapture(ctx)
@@ -140,7 +140,27 @@ func TestLiveLiteAppSearchIntegration(t *testing.T) {
 		}
 	}
 	verifyLiveMCPSearch(t, ctx, cfg, hub, dir)
+	records, err := database.NewBrowseHistoryRepository().GetRecent(500)
+	status := app.RuntimeDiagnostics.Snapshot().NativeCapture
+	if err != nil || len(records) == 0 || status.Responses == 0 || status.Records == 0 {
+		t.Fatalf("native API capture did not reach the original browse repository: responses=%d records=%d err=%v", status.Responses, len(records), err)
+	}
+	var chosen *database.BrowseRecord
+	for index := range records {
+		record := &records[index]
+		if record.Duration > 0 && record.VideoURL != "" && (chosen == nil || record.Duration < chosen.Duration) {
+			chosen = record
+		}
+	}
+	if chosen == nil {
+		t.Fatal("no captured video has usable download metadata")
+	}
+	t.Logf("LIVE_NATIVE_CAPTURE_OK responses=%d records=%d buttons=%d shortest_duration_ms=%d", status.Responses, len(records), status.PageButtons, chosen.Duration)
+	verifyLiveLiteAppDownload(t, ctx, cfg, dir, chosen)
 	stop()
+	if state := app.RuntimeDiagnostics.Snapshot().NativeCapture.State; state != "stopped" {
+		t.Fatalf("native bridge did not stop cleanly: %s", state)
+	}
 	if hub.ClientCount() != 0 {
 		t.Fatal("native search client survived shutdown")
 	}

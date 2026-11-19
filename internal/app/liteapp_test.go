@@ -32,8 +32,8 @@ func TestNativeCaptureDisabledByDefault(t *testing.T) {
 // This opt-in test uses the production startup, repository, console router and
 // downloader. It never installs dependencies or changes the proxy/WeChat config.
 func TestLiveLiteAppCaptureIntegration(t *testing.T) {
-	python, fridaDir := os.Getenv("WX_CHANNEL_LIVE_LITEAPP_PYTHON"), os.Getenv("WX_CHANNEL_LIVE_LITEAPP_FRIDA")
-	if python == "" || fridaDir == "" {
+	dll := os.Getenv("WX_CHANNEL_LIVE_LITEAPP_DLL")
+	if dll == "" {
 		t.Skip("requires explicitly authorized local LiteApp capture runtime")
 	}
 	dir := os.Getenv("WX_CHANNEL_LIVE_LITEAPP_OUTPUT")
@@ -45,7 +45,7 @@ func TestLiveLiteAppCaptureIntegration(t *testing.T) {
 	}
 	defer database.Close()
 	cfg := &config.Config{Port: 2125, DownloadsDir: dir, DownloadConnections: 1}
-	app := &App{Cfg: cfg, LiteAppOptions: liteapp.Options{Python: python, FridaDir: fridaDir}, RuntimeDiagnostics: api.NewRuntimeDiagnostics(cfg)}
+	app := &App{Cfg: cfg, LiteAppOptions: liteapp.Options{DLL: dll}, RuntimeDiagnostics: api.NewRuntimeDiagnostics(cfg)}
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
 	defer cancel()
 	stop := app.startNativeCapture(ctx)
@@ -95,6 +95,11 @@ func TestLiveLiteAppCaptureIntegration(t *testing.T) {
 		t.Fatal("browse API did not return a capture from this run")
 	}
 	t.Logf("LIVE_BROWSE_API_OK records=%d sample_author=%s duration_ms=%d", len(records), chosen.Author, chosen.Duration)
+	verifyLiveLiteAppDownload(t, ctx, cfg, dir, chosen)
+}
+
+func verifyLiveLiteAppDownload(t *testing.T, ctx context.Context, cfg *config.Config, dir string, chosen *database.BrowseRecord) {
+	t.Helper()
 	if os.Getenv("WX_CHANNEL_LIVE_LITEAPP_DOWNLOAD") != "1" {
 		return
 	}
@@ -116,4 +121,72 @@ func TestLiveLiteAppCaptureIntegration(t *testing.T) {
 		t.Fatal("download is not a decrypted MP4")
 	}
 	t.Logf("LIVE_DOWNLOAD_OK bytes=%d relative_path=%s", download.SizeBytes, download.RelativePath)
+}
+
+// Opt-in acceptance check for a real trusted page click, through the original
+// app downloader and receipt channel. It only writes to its isolated test dir.
+func TestLiveLiteAppPageDownloadIntegration(t *testing.T) {
+	dll := os.Getenv("WX_CHANNEL_LIVE_LITEAPP_DLL")
+	if dll == "" || os.Getenv("WX_CHANNEL_LIVE_LITEAPP_PAGE") != "1" {
+		t.Skip("requires an authorized page-click validation session")
+	}
+	dir := os.Getenv("WX_CHANNEL_LIVE_LITEAPP_OUTPUT")
+	if dir == "" {
+		dir = t.TempDir()
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Initialize(&database.Config{DBPath: filepath.Join(dir, "page-records.db")}); err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	cfg := &config.Config{Port: 2125, DownloadsDir: dir, DownloadConnections: 1}
+	app := &App{Cfg: cfg, LiteAppOptions: liteapp.Options{DLL: dll}, RuntimeDiagnostics: api.NewRuntimeDiagnostics(cfg)}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	stop := app.startNativeCapture(ctx)
+	defer stop()
+	ready := false
+	for ctx.Err() == nil {
+		status := app.RuntimeDiagnostics.Snapshot().NativeCapture
+		if status.PageButtons > 0 && !ready {
+			ready = true
+			t.Log("LIVE_NATIVE_PAGE_CLICK_READY")
+		}
+		records, err := database.NewDownloadRecordRepository().GetRecent(5)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, record := range records {
+			if record.Status == database.DownloadStatusFailed {
+				t.Fatal("page download failed")
+			}
+			if record.Status != database.DownloadStatusCompleted {
+				continue
+			}
+			file, err := os.Open(record.FilePath)
+			if err != nil {
+				t.Fatal("page download file unavailable")
+			}
+			header := make([]byte, 12)
+			_, err = file.Read(header)
+			file.Close()
+			if err != nil || string(header[4:8]) != "ftyp" {
+				t.Fatal("page click did not produce a decrypted MP4")
+			}
+			t.Logf("LIVE_NATIVE_PAGE_DOWNLOAD_OK bytes=%d", record.FileSize)
+			// Give the real page one receipt cycle before disposing its controls.
+			select {
+			case <-ctx.Done():
+			case <-time.After(2 * time.Second):
+			}
+			return
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+	t.Fatalf("no page click completed; mounted=%t", ready)
 }

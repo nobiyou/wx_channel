@@ -7,10 +7,8 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sync"
@@ -18,12 +16,6 @@ import (
 
 	"wx_channel/internal/assets"
 )
-
-//go:embed capture.py
-var helperSource []byte
-
-//go:embed native.js
-var agentSource []byte
 
 //go:embed page.js
 var pageSource []byte
@@ -40,9 +32,6 @@ func pageScript() []byte {
 	return bytes.Join([][]byte{assets.DownloadUIJS, batch, pageSource}, []byte("\n"))
 }
 
-//go:embed native_pages.js
-var pageAgentSource []byte
-
 //go:embed search.js
 var searchPageSource []byte
 
@@ -56,8 +45,7 @@ type PageDownload struct {
 }
 
 type Options struct {
-	Python   string
-	FridaDir string
+	DLL string
 }
 
 // Status contains no raw responses, URLs, tokens, keys, or current-video claim.
@@ -94,7 +82,7 @@ func (b *Bridge) SetPageDownloader(download func(context.Context, PageDownload) 
 
 func New(options Options, accept func(string, time.Time) (int, error)) *Bridge {
 	state := "disabled"
-	if options.Python != "" {
+	if options.DLL != "" {
 		state = "starting"
 	}
 	return &Bridge{options: options, accept: accept, status: Status{State: state}, search: &searchCalls{}}
@@ -116,117 +104,80 @@ func (b *Bridge) state(state string) {
 	}
 }
 
-// Run owns the child and agents until shutdown. Explicit executable/dependency
-// paths avoid silently installing or depending on a developer's cache directory.
+// Run owns the native DLL session until shutdown. An explicit DLL path keeps
+// enabling capture reversible and avoids changing the user's environment.
 func (b *Bridge) Run(ctx context.Context) error {
-	if b.options.Python == "" {
+	if b.options.DLL == "" {
 		return nil
 	}
 	if runtime.GOOS != "windows" {
 		b.state("unsupported_platform")
-		return errors.New("LiteApp capture requires Windows")
+		return errors.New("LiteApp capture requires Windows x64")
 	}
-	for _, path := range []string{b.options.Python, b.options.FridaDir} {
-		if !filepath.IsAbs(path) {
-			b.state("invalid_options")
-			return errors.New("LiteApp capture requires absolute Python and Frida paths")
-		}
-		if _, err := os.Stat(path); err != nil {
-			b.state("invalid_options")
-			return errors.New("LiteApp capture runtime path is unavailable")
-		}
+	if !filepath.IsAbs(b.options.DLL) {
+		b.state("invalid_options")
+		return errors.New("LiteApp capture requires an absolute DLL path")
 	}
-	dir, err := os.MkdirTemp("", "wx-channel-liteapp-*")
-	if err != nil {
-		b.state("helper_failed")
-		return errors.New("create LiteApp helper directory failed")
+	if info, err := os.Stat(b.options.DLL); err != nil || !info.Mode().IsRegular() {
+		b.state("invalid_options")
+		return errors.New("LiteApp native DLL is unavailable")
 	}
-	defer os.RemoveAll(dir)
-	for name, data := range map[string][]byte{"capture.py": helperSource, "native.js": agentSource, "route.js": routeSource, "page.js": pageScript(), "native_pages.js": pageAgentSource, "search.js": searchPageSource} {
-		if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
-			b.state("helper_failed")
-			return errors.New("write LiteApp helper failed")
-		}
-	}
-	cmd := exec.Command(b.options.Python, "-u", filepath.Join(dir, "capture.py"), "--frida-dir", b.options.FridaDir)
-	if b.download != nil {
-		cmd.Args = append(cmd.Args, "--page-buttons")
-	}
-	hideWindow(cmd)
-	cmd.Stderr = io.Discard // Never forward a Frida exception containing raw values.
-	input, err := cmd.StdinPipe()
-	if err != nil {
-		b.state("helper_failed")
-		return errors.New("open LiteApp control pipe failed")
-	}
-	output, err := cmd.StdoutPipe()
-	if err != nil {
-		b.state("helper_failed")
-		return errors.New("open LiteApp response pipe failed")
-	}
-	if err := cmd.Start(); err != nil {
-		b.state("helper_failed")
-		return errors.New("start LiteApp helper failed")
-	}
-	var stopOnce sync.Once
-	var inputMu sync.Mutex
-	b.search.start(func(value any) error {
-		body, err := json.Marshal(value)
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	controls := make(chan []byte, 64)
+	send := func(value any) error {
+		raw, err := json.Marshal(value)
 		if err != nil {
 			return err
 		}
-		inputMu.Lock()
-		defer inputMu.Unlock()
-		_, err = input.Write(append(body, '\n'))
-		return err
-	})
-	defer b.search.stop()
-	stop := func() {
-		stopOnce.Do(func() { inputMu.Lock(); defer inputMu.Unlock(); input.Write([]byte("stop\n")); input.Close() })
+		select {
+		case <-runCtx.Done():
+			return runCtx.Err()
+		case controls <- raw:
+			return nil
+		default:
+			return errors.New("native LiteApp control queue is full")
+		}
 	}
-	processDone := make(chan struct{})
-	stopCtx, requestStop := context.WithCancel(ctx)
-	defer requestStop()
-	downloads := newPageDownloads(stopCtx, b.download, func(id, state string) {
-		body, _ := json.Marshal(map[string]string{"request_id": id, "state": state})
-		inputMu.Lock()
-		defer inputMu.Unlock()
-		input.Write(append(body, '\n'))
+	b.search.start(send)
+	defer b.search.stop()
+	deliveryErrors := make(chan error, 1)
+	downloads := newPageDownloads(runCtx, b.download, func(id, state string) {
+		if err := send(map[string]string{"request_id": id, "state": state}); err != nil && runCtx.Err() == nil {
+			select {
+			case deliveryErrors <- err:
+			default:
+			}
+			cancel()
+		}
 	})
 	b.pageRequest = downloads.accept
-	stopWatchDone := make(chan struct{})
-	go func() {
-		defer close(stopWatchDone)
-		select {
-		case <-stopCtx.Done():
-		case <-processDone:
-			return
+	err := runNativeTransport(runCtx, b.options.DLL, b.download != nil, controls, func(event any) error {
+		raw, err := json.Marshal(event)
+		if err != nil {
+			return errors.New("encode native LiteApp event failed")
 		}
-		stop()
-		timer := time.NewTimer(15 * time.Second)
-		defer timer.Stop()
-		select {
-		case <-timer.C:
-			cmd.Process.Kill()
-		case <-processDone:
-		}
-	}()
-	readErr := b.consume(output)
-	requestStop()
+		return b.consumeEvent(raw)
+	})
+	cancel()
 	downloads.wg.Wait()
-	waitErr := cmd.Wait()
-	close(processDone)
-	<-stopWatchDone
+	if errors.Is(err, errNativeRetained) {
+		b.state("unload_deferred")
+		return err
+	}
 	if ctx.Err() != nil {
 		b.state("stopped")
 		return nil
 	}
-	if readErr != nil {
+	if err != nil {
 		b.state("capture_failed")
-		return readErr
+		return err
 	}
-	if waitErr != nil {
-		return fmt.Errorf("LiteApp helper exited: %s", b.Snapshot().State)
+	select {
+	case err := <-deliveryErrors:
+		b.state("capture_failed")
+		return err
+	default:
 	}
 	b.state("stopped")
 	return nil
@@ -236,86 +187,93 @@ func (b *Bridge) consume(input io.Reader) error {
 	scanner := bufio.NewScanner(input)
 	scanner.Buffer(make([]byte, 64<<10), 16<<20)
 	for scanner.Scan() {
-		var event struct {
-			Kind            string `json:"kind"`
-			PID             int    `json:"pid"`
-			Raw             string `json:"raw"`
-			ObservedAt      string `json:"observed_at"`
-			ReadFailures    int    `json:"read_failures"`
-			Mounted         int    `json:"mounted"`
-			RequestID       string `json:"request_id"`
-			RecordID        string `json:"record_id"`
-			Candidates      int    `json:"candidates"`
-			Executions      int    `json:"executions"`
-			SearchReady     int    `json:"search_ready"`
-			Error           string `json:"error"`
-			ForceRedownload bool   `json:"force_redownload"`
-			Cancel          bool   `json:"cancel"`
-			SourceURL       string `json:"source_url"`
+		if err := b.consumeEvent(scanner.Bytes()); err != nil {
+			return err
 		}
-		if json.Unmarshal(scanner.Bytes(), &event) != nil {
-			return errors.New("invalid LiteApp helper protocol")
-		}
-		if event.Kind == "response" {
-			stamp, err := time.Parse(time.RFC3339Nano, event.ObservedAt)
-			if err != nil || stamp.IsZero() || stamp.After(time.Now().Add(time.Minute)) || len(event.Raw) > maxResponseBytes {
-				return errors.New("invalid LiteApp response envelope")
-			}
-			count, err := b.accept(event.Raw, stamp)
-			if err != nil {
-				return errors.New("LiteApp response could not be saved")
-			}
-			b.mu.Lock()
-			b.status.Responses++
-			b.status.Records += count
-			if count > 0 {
-				b.status.LastCaptureAt = stamp.UTC().Format(time.RFC3339Nano)
-			}
-			b.mu.Unlock()
-			continue
-		}
-		if event.Kind == "page_download" {
-			if event.RequestID == "" || len(event.RequestID) > 100 || event.RecordID == "" || len(event.RecordID) > 32 || len(event.Raw) > 65536 || len(event.SourceURL) > 2048 {
-				return errors.New("invalid LiteApp page request")
-			}
-			if b.pageRequest != nil {
-				b.pageRequest(PageDownload{RequestID: event.RequestID, RecordID: event.RecordID, Raw: event.Raw, ForceRedownload: event.ForceRedownload, Cancel: event.Cancel, SourceURL: event.SourceURL})
-			}
-			continue
-		}
-		if event.Kind == "search_response" {
-			b.search.complete(event.RequestID, event.Raw, event.Error)
-			continue
-		}
-		if event.Kind == "page_health" {
-			b.search.health(event.SearchReady)
-		}
-		if event.Kind != "ready" && (event.Kind == "detached" || event.Kind == "attach_failed" || event.Kind == "agent_error" || event.Kind == "capture_overflow" || event.Kind == "stopped" || event.Kind == "unsupported_runtime") {
-			b.search.health(0)
-		}
-		b.mu.Lock()
-		switch event.Kind {
-		case "starting", "waiting_process", "waiting_restart", "attaching", "ready", "detached", "unsupported_runtime", "attach_failed", "dependency_unavailable", "agent_error", "helper_failed", "capture_overflow", "stopped":
-			b.status.State = event.Kind
-			b.status.PID = event.PID
-			if event.Kind != "ready" {
-				b.status.PageButtons = 0
-			}
-		case "health":
-			b.status.ReadFailures = event.ReadFailures
-		case "page_health":
-			b.status.PageButtons = event.Mounted
-			b.status.PageCandidates = event.Candidates
-			b.status.PageExecutions = event.Executions
-			b.status.PageReadFailures = event.ReadFailures
-		default:
-			b.mu.Unlock()
-			return errors.New("unknown LiteApp helper event")
-		}
-		b.mu.Unlock()
 	}
 	if scanner.Err() != nil {
-		return errors.New("LiteApp helper response pipe failed")
+		return errors.New("LiteApp response pipe failed")
 	}
+	return nil
+}
+
+func (b *Bridge) consumeEvent(raw []byte) error {
+	var event struct {
+		Kind            string `json:"kind"`
+		PID             int    `json:"pid"`
+		Raw             string `json:"raw"`
+		ObservedAt      string `json:"observed_at"`
+		ReadFailures    int    `json:"read_failures"`
+		Mounted         int    `json:"mounted"`
+		RequestID       string `json:"request_id"`
+		RecordID        string `json:"record_id"`
+		Candidates      int    `json:"candidates"`
+		Executions      int    `json:"executions"`
+		SearchReady     int    `json:"search_ready"`
+		Error           string `json:"error"`
+		ForceRedownload bool   `json:"force_redownload"`
+		Cancel          bool   `json:"cancel"`
+		SourceURL       string `json:"source_url"`
+	}
+	if json.Unmarshal(raw, &event) != nil {
+		return errors.New("invalid LiteApp helper protocol")
+	}
+	if event.Kind == "response" {
+		stamp, err := time.Parse(time.RFC3339Nano, event.ObservedAt)
+		if err != nil || stamp.IsZero() || stamp.After(time.Now().Add(time.Minute)) || len(event.Raw) > maxResponseBytes {
+			return errors.New("invalid LiteApp response envelope")
+		}
+		count, err := b.accept(event.Raw, stamp)
+		if err != nil {
+			return errors.New("LiteApp response could not be saved")
+		}
+		b.mu.Lock()
+		b.status.Responses++
+		b.status.Records += count
+		if count > 0 {
+			b.status.LastCaptureAt = stamp.UTC().Format(time.RFC3339Nano)
+		}
+		b.mu.Unlock()
+		return nil
+	}
+	if event.Kind == "page_download" {
+		if event.RequestID == "" || len(event.RequestID) > 100 || event.RecordID == "" || len(event.RecordID) > 32 || len(event.Raw) > 65536 || len(event.SourceURL) > 2048 {
+			return errors.New("invalid LiteApp page request")
+		}
+		if b.pageRequest != nil {
+			b.pageRequest(PageDownload{RequestID: event.RequestID, RecordID: event.RecordID, Raw: event.Raw, ForceRedownload: event.ForceRedownload, Cancel: event.Cancel, SourceURL: event.SourceURL})
+		}
+		return nil
+	}
+	if event.Kind == "search_response" {
+		b.search.complete(event.RequestID, event.Raw, event.Error)
+		return nil
+	}
+	if event.Kind == "page_health" {
+		b.search.health(event.SearchReady)
+	}
+	if event.Kind != "ready" && (event.Kind == "detached" || event.Kind == "attach_failed" || event.Kind == "agent_error" || event.Kind == "capture_overflow" || event.Kind == "stopped" || event.Kind == "unsupported_runtime" || event.Kind == "unload_deferred") {
+		b.search.health(0)
+	}
+	b.mu.Lock()
+	switch event.Kind {
+	case "starting", "waiting_process", "waiting_restart", "attaching", "ready", "detached", "unsupported_runtime", "attach_failed", "dependency_unavailable", "agent_error", "helper_failed", "capture_overflow", "stopped", "unload_deferred":
+		b.status.State = event.Kind
+		b.status.PID = event.PID
+		if event.Kind != "ready" {
+			b.status.PageButtons = 0
+		}
+	case "health":
+		b.status.ReadFailures = event.ReadFailures
+	case "page_health":
+		b.status.PageButtons = event.Mounted
+		b.status.PageCandidates = event.Candidates
+		b.status.PageExecutions = event.Executions
+		b.status.PageReadFailures = event.ReadFailures
+	default:
+		b.mu.Unlock()
+		return errors.New("unknown LiteApp helper event")
+	}
+	b.mu.Unlock()
 	return nil
 }
