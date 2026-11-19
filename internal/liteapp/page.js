@@ -1,11 +1,12 @@
 (function (root) {
   'use strict';
-  const version = 2, key = '__wxChannelLiteAppPage';
+  const version = 3, key = '__wxChannelLiteAppPage';
   if (root[key]?.version === version) return;
   root[key]?.dispose();
   const document = root.document;
+  const ui = root.__wxDownloadUI;
   const base = '/a/finder/wxalite28e098851253e34f4777f7ca024236fd';
-  let button, panel, lease, pending = null, sequence = 0, events = [], feedback = '', feedbackID = '', pendingPage = '', lastPage = '';
+  let button, label, status, panel, list, count, lease, buttonMode, pending = null, sequence = 0, events = [], feedback = '', feedbackID = '', pendingPage = '', lastPage = '';
   const rows = new Map();
   const instance = Date.now().toString(36) + Math.random().toString(36).slice(2, 12);
   function supported() {
@@ -70,7 +71,7 @@
     }
     return JSON.stringify(value);
   }
-  function hidePanel() { panel?.remove(); panel = null; rows.clear(); }
+  function hidePanel() { panel?.remove(); panel = list = count = null; rows.clear(); button?.setAttribute('aria-expanded','false'); }
   function request(feed) {
     const raw = snapshot(feed);
     feedbackID = feed.id; feedback = ''; pendingPage = pageKey();
@@ -82,12 +83,19 @@
     if (!panel) {
       panel = document.createElement('section'); panel.id = 'wx-liteapp-download-list';
       panel.setAttribute('aria-label', '选择当前页已加载视频下载');
-      panel.style.cssText = 'position:fixed;right:24px;bottom:136px;z-index:99998;width:min(330px,calc(100vw - 48px));max-height:55vh;overflow:auto;padding:12px;border-radius:12px;background:#202322;color:white;box-shadow:0 3px 18px #0006;font:14px system-ui;';
-      const heading = document.createElement('div'); heading.textContent = '已加载视频 · 滚动页面可加载更多'; panel.appendChild(heading);
-      const close = document.createElement('button'); close.type = 'button'; close.textContent = '关闭';
-      close.onclick = event => { event.preventDefault(); event.stopPropagation(); hidePanel(); button.setAttribute('aria-expanded', 'false'); };
-      panel.appendChild(close); document.body.appendChild(panel);
+      panel.style.cssText = ui.listStyle;
+      const heading = document.createElement('div'); heading.style.cssText = 'display:flex;align-items:center;justify-content:space-between;padding:16px 20px;border-bottom:1px solid rgba(255,255,255,0.08);';
+      const title = document.createElement('span'); title.textContent = '视频列表'; title.style.cssText = 'font-size:15px;font-weight:500;color:#fff;'; heading.appendChild(title);
+      const close = document.createElement('button'); close.type = 'button'; close.textContent = '×'; close.setAttribute('aria-label','关闭视频列表');
+      close.style.cssText = 'background:transparent;border:0;color:#999;font-size:20px;cursor:pointer;padding:0 4px;';
+      close.onclick = event => { event.preventDefault(); event.stopPropagation(); hidePanel(); button.focus(); };
+      heading.appendChild(close); panel.appendChild(heading);
+      count = document.createElement('div'); count.style.cssText = 'padding:12px 20px;color:#999;font-size:12px;'; panel.appendChild(count);
+      list = document.createElement('div'); list.style.cssText = 'display:flex;flex-direction:column;gap:8px;padding:0 20px 16px;overflow:auto;max-height:calc(80vh - 110px);'; panel.appendChild(list);
+      panel.onkeydown = event => { if(event.key === 'Escape') { event.stopPropagation(); hidePanel(); button.focus(); } };
+      document.body.appendChild(panel); close.focus();
     }
+    count.textContent = '已加载 ' + cards.length + ' 个视频 · 滚动页面可加载更多';
     const ids = new Set(cards.map(card => card.feed.id));
     for (const [id, item] of rows) if (!ids.has(id)) { item.remove(); rows.delete(id); }
     for (const card of cards) {
@@ -95,8 +103,8 @@
       let item = rows.get(id);
       if (!item) {
         item = document.createElement('button'); item.type = 'button'; item.setAttribute('data-record-id', id);
-        item.style.cssText = 'display:block;width:100%;margin-top:8px;padding:10px;border:1px solid #ffffff30;border-radius:8px;background:#ffffff0c;color:white;text-align:left;white-space:pre-line;overflow-wrap:anywhere;font:13px system-ui;cursor:pointer;';
-        panel.appendChild(item); rows.set(id, item);
+        item.style.cssText = ui.rowStyle + 'width:100%;border:0;color:inherit;text-align:left;white-space:pre-line;overflow-wrap:anywhere;font-family:inherit;font-size:13px;';
+        list.appendChild(item); rows.set(id, item);
       }
       item.textContent = (feedbackID === id ? pending ? '下载中…' : feedback || '↓ 下载' : '↓ 下载') + ' · ' + (feed.contact?.nickname || '视频') + '\n' + (feed.objectDesc.description || '无标题视频').slice(0, 120);
       item.disabled = !!pending;
@@ -108,28 +116,58 @@
       };
     }
   }
+  function placeButton(isList) {
+    const collection = root.location.pathname.endsWith('/account/like');
+    const actions = isList && (collection ? document.querySelector('[class*="sub-tab"]')?.parentElement : document.querySelector('.profile-info .opr-area'));
+    const toolbar = !isList && root.location.pathname.endsWith('/feed') && document.querySelector('.home-header .pointer-events-auto.flex-initial.flex-shrink-0.pl-4 .flex.items-center');
+    if(buttonMode !== isList) {
+      buttonMode=isList;
+      button.innerHTML = ui.icon(isList ? 16 : 20, isList ? 'h-4 w-4 flex-shrink-0' : 'h-full w-full wx-home-download-icon');
+      button.appendChild(label); button.appendChild(status);
+    }
+    if(actions) {
+      button.className = collection ? 'wx-like-download-btn flex cursor-pointer items-center justify-center border-0 border-b-2 border-solid pb-0.5 pt-[5px] text-sm' : 'weui-btn_default relative flex h-7 flex-shrink-0 cursor-pointer items-center justify-center rounded-md text-sm';
+      button.style.cssText = collection ? 'display:inline-flex;align-items:center;gap:4px;margin-left:8px;background:transparent;color:inherit;border-color:transparent;flex-shrink:0;' : 'display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:96px;height:28px;padding:0 8px;margin-left:8px;border:0;border-radius:6px;background:rgba(255,255,255,0.1);color:inherit;font-size:14px;cursor:pointer;';
+      if(button.parentElement !== actions) actions.appendChild(button);
+      label.style.cssText = 'white-space:nowrap;';
+    } else {
+      button.className = 'relative h-5 w-5 flex-initial flex-shrink-0 cursor-pointer';
+      button.style.cssText = (toolbar ? ui.toolbarIconStyle : ui.homeIconStyle) + ';border:0;padding:0;background:transparent;width:20px;height:20px;pointer-events:auto;overflow:visible;';
+      const parent = toolbar || document.body;
+      if(button.parentElement !== parent) parent.insertBefore(button,toolbar?.firstChild || null);
+      if(!toolbar) ui.positionHome(button,root);
+      label.style.cssText = 'position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;';
+    }
+    status.style.cssText = 'position:absolute;right:0;top:28px;white-space:nowrap;border-radius:4px;padding:4px 8px;background:#2b2b2b;color:#e5e5e5;font:12px system-ui;';
+    status.style.display = isList || !status.textContent ? 'none' : 'block';
+  }
   function refresh() {
     if (pageKey() !== lastPage) { hidePanel(); feedback = ''; feedbackID = ''; lastPage = pageKey(); }
     const { feed, cards } = selection();
     if (feed || !cards.length) hidePanel();
     else if (panel) renderPanel(cards);
     button.disabled = !!pending || (!feed && !cards.length);
-    button.textContent = pending ? '下载中…' : feed ? (feedbackID === feed.id && feedback) || '↓ 下载当前视频' : cards.length ? '↓ 选择视频下载（' + cards.length + '）' : '等待视频就绪';
-    button.setAttribute('aria-label', feed ? '下载当前视频' : cards.length ? '选择视频下载' : '等待视频就绪');
+    const message = pending ? '下载中…' : feed && feedbackID === feed.id ? feedback : '';
+    label.textContent = message || (cards.length ? '批量下载（' + cards.length + '）' : feed ? '下载当前视频' : '等待视频就绪');
+    status.textContent = message;
+    placeButton(!feed && (cards.length > 0 || /\/(profile|account\/like)$/.test(root.location.pathname)));
+    button.setAttribute('aria-label', label.textContent);
     button.setAttribute('aria-expanded', String(!!panel));
-    button.title = feed ? '下载：' + (feed.contact?.nickname || '') + ' / ' + (feed.objectDesc.description || '').slice(0, 100) : cards.length ? '选择当前页已加载的视频；滚动页面可加载更多' : '请停留在一个普通视频，等待加载完成';
+    button.title = message || (feed ? '下载：' + (feed.contact?.nickname || '') + ' / ' + (feed.objectDesc.description || '').slice(0, 100) : cards.length ? '选择当前页已加载的视频；滚动页面可加载更多' : '请停留在一个普通视频，等待加载完成');
     button.style.opacity = button.disabled ? '0.65' : '1';
   }
   function dispose() {
-    root.clearTimeout(lease); hidePanel(); button?.remove(); button = null; events = []; pending = null;
+    root.clearTimeout(lease); hidePanel(); button?.remove(); button = null; buttonMode = undefined; events = []; pending = null;
     if (root[key] === api) delete root[key];
   }
   function tick(acknowledgements) {
     if (!supported()) { dispose(); return { version, mounted: false, events: [] }; }
     if (!button) {
       button = document.createElement('button'); button.id = 'wx-liteapp-download'; button.type = 'button';
+      label = document.createElement('span'); status = document.createElement('span');
       button.setAttribute('aria-label', '下载当前视频'); button.setAttribute('aria-live', 'polite');
-      button.style.cssText = 'position:fixed;right:24px;bottom:86px;z-index:99997;border:1px solid rgba(255,255,255,.18);border-radius:18px;padding:9px 16px;background:#07a653;color:white;font:14px system-ui;cursor:pointer;box-shadow:0 2px 12px #0004;';
+      button.onmouseenter = () => { if(!button.disabled && !buttonMode) button.style.color = 'rgba(255,255,255,0.84)'; };
+      button.onmouseleave = () => { button.style.color = buttonMode ? 'inherit' : 'rgba(255,255,255,0.5)'; };
       button.onclick = event => {
         event.preventDefault(); event.stopPropagation();
         if (pending || !event.isTrusted) return;

@@ -99,7 +99,7 @@ func TestProfileBatchButtonReceivesCapturedVideos(t *testing.T) {
 	// method body and its emitted events come from the real response rewriter.
 	module = strings.Replace(module, `import"./child.js`+handler.channelsScriptVersion+`";`, "", 1)
 	module = strings.Replace(module, "export{api};", "", 1)
-	input, err := json.Marshal([]string{string(assets.MittJS), string(assets.EventbusJS), string(assets.UtilsJS), string(assets.BatchDownloadJS), string(assets.ProfileJS), module})
+	input, err := json.Marshal([]string{string(assets.MittJS), string(assets.EventbusJS), string(assets.UtilsJS), string(assets.DownloadUIJS), string(assets.BatchDownloadJS), string(assets.ProfileJS), module})
 	if err != nil {
 		t.Fatal(err)
 	}

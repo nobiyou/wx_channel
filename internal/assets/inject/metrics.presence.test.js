@@ -79,7 +79,7 @@ function loadScripts(page, countTexts = []) {
   };
   sandbox.window = sandbox;
   vm.createContext(sandbox);
-  const files = ['utils.js', 'download.js'];
+  const files = ['utils.js', 'download.js', 'download_ui.js'];
   if (page) files.push(page + '.js');
   for (const file of files) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, file), 'utf8'), sandbox, { filename: file });

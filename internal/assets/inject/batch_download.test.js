@@ -41,6 +41,7 @@ function loadBatch(pathname = '/web/pages/profile', progressReplies) {
   };
   sandbox.window = sandbox;
   vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, 'download_ui.js'), 'utf8'), sandbox);
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'batch_download.js'), 'utf8'), sandbox);
   return { manager: sandbox.__wx_batch_download_manager__, sandbox, requests, tips, poll: () => poll() };
 }

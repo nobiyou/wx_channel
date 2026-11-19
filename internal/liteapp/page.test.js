@@ -10,20 +10,31 @@ function environment() {
   class Element {
     constructor() { this.style = {}; this.attrs = {}; this.isConnected = true; this.children = []; }
     setAttribute(k, v) { this.attrs[k] = v; }
-    appendChild(e) { this.children.push(e); e.parentElement = this; if (e.id) elements.set(e.id, e); }
+    appendChild(e) { if(e.parentElement) e.parentElement.children = e.parentElement.children.filter(child => child !== e); this.children.push(e); e.parentElement = this; if (e.id) elements.set(e.id, e); }
+    insertBefore(e, before) { this.appendChild(e); if(before && before !== e) { this.children.pop(); this.children.splice(this.children.indexOf(before),0,e); } }
+    focus() { this.focused=true; }
+    get firstChild() { return this.children[0] || null; }
+    get textContent() { return (this.text || '') + this.children.map(child => child.textContent).join(''); }
+    set textContent(value) { this.text = value; this.children = []; }
     remove() { elements.delete(this.id); this.isConnected = false; if (this.parentElement) this.parentElement.children = this.parentElement.children.filter(e => e !== this); }
     getBoundingClientRect() { return { left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600 }; }
   }
   const app = new Element(); app._vnode = { children: [] }; elements.set('app', app);
+  const header = new Element(), search = new Element(), toolbar = new Element(), actions = new Element(), tabs = new Element();
+  const tabContainer=new Element(); tabContainer.appendChild(tabs);
+  search.getBoundingClientRect = () => ({left:900,top:16,right:920,bottom:36,width:20,height:20});
   const window = {
     location: { origin: 'https://liteapp.weixin.qq.com', pathname: '/a/finder/wxalite28e098851253e34f4777f7ca024236fd/pages/lite/home' },
     innerHeight: 900, innerWidth: 1200,
-    document: { visibilityState: 'visible', getElementById: id => elements.get(id), createElement: () => new Element(), body: new Element() },
+    document: { visibilityState: 'visible', getElementById: id => elements.get(id), createElement: () => new Element(), body: new Element(),
+      querySelector(selector) { if(selector.includes('search-bar')) return search.isConnected ? search : null; if(selector.includes('opr-area')) return actions.isConnected ? actions : null; if(selector.includes('sub-tab')) return tabs.isConnected ? tabs : null; if(selector.includes('items-center')) return toolbar.isConnected ? toolbar : null; return null; } },
     setTimeout(fn) { const id = ++nextTimer; timers.set(id, fn); return id; },
     clearTimeout(id) { timers.delete(id); },
     getComputedStyle(element) { return { display: element.style.display || 'block', visibility: element.style.visibility || 'visible' }; }
   };
-  vm.runInNewContext(fs.readFileSync(`${__dirname}/page.js`, 'utf8'), { globalThis: window, URL, Map, Set });
+  const context={ globalThis: window, URL, Map, Set };
+  vm.runInNewContext(fs.readFileSync(`${__dirname}/../assets/inject/download_ui.js`, 'utf8'), context);
+  vm.runInNewContext(fs.readFileSync(`${__dirname}/page.js`, 'utf8'), context);
   function feed(id, active) {
     const media = { url: 'https://video.example/ordinary.mp4?', urlToken: 'token=value', decodeKey: '18446744073709551615', videoPlayLen: 7 };
     const value = { id, contact: { nickname: '作者' }, objectDesc: { mediaType: 4, description: `标题${id}`, media: [media] } };
@@ -37,18 +48,18 @@ function environment() {
     component.props = name === 'ProfileFeedPreviewCard' ? { obj: component.props.feed, mask: false } : { feed: component.props.feed };
     return component;
   }
-  return { window, api: window.__wxChannelLiteAppPage, elements, timers, feed, card };
+  return { window, api: window.__wxChannelLiteAppPage, elements, timers, feed, card, header, search, toolbar, actions, tabs };
 }
 
 const click = element => element.onclick({ isTrusted: true, preventDefault() {}, stopPropagation() {} });
-const row = (env, id) => env.elements.get('wx-liteapp-download-list')?.children.find(element => element.attrs['data-record-id'] === id);
+const row = (env, id) => { const nodes=[env.elements.get('wx-liteapp-download-list')]; for(const element of nodes) { if(!element) continue; if(element.attrs['data-record-id']===id) return element; nodes.push(...element.children); } };
 
 test('profile and collection lists download only the explicitly chosen loaded card', () => {
   for (const name of ['ProfileFeedPreviewCard', 'FinderFeedCard']) {
     const env = environment(); env.window.location.pathname = env.window.location.pathname.replace('/home', '/profile');
     env.card('15049519517188099393', name); const selected = env.card('13912414394506545282', name);
     env.api.tick([]); const button = env.elements.get('wx-liteapp-download');
-    assert.equal(button.disabled, false); assert.match(button.textContent, /选择视频/);
+    assert.equal(button.disabled, false); assert.match(button.textContent, /批量下载/);
     click(button); const item = row(env, '13912414394506545282'); assert.ok(item);
     click(item);
     const event = env.api.tick([]).events[0]; assert.equal(event.record_id, '13912414394506545282');
@@ -171,4 +182,46 @@ test('click remains deliverable until acknowledged; receipt never claims complet
   env.api.tick([{request_id:first.request_id,state:'completed'}]);
   assert.equal(button.disabled,false);
   assert.match(button.textContent,/已下载/);
+});
+
+test('home and detail reuse the legacy header icon and keep it during download feedback', () => {
+  for(const route of ['home','feed']) {
+    const env=environment(); env.window.location.pathname=env.window.location.pathname.replace('/home','/'+route);
+    env.feed('15049519517188099393',true); env.api.tick([]);
+    const button=env.elements.get('wx-liteapp-download');
+    assert.match(button.innerHTML,/viewBox="0 0 24 24"/);
+    assert.doesNotMatch(button.style.cssText,/bottom:86px|#07a653/);
+    if(route === 'home') { assert.equal(button.style.left,'872px'); assert.equal(button.style.top,'16px'); }
+    else assert.equal(button.parentElement,env.toolbar);
+    const icon=button.innerHTML.match(/<svg.*?<\/svg>/)[0];
+    click(button); const event=env.api.tick([]).events[0];
+    env.api.tick([{request_id:event.request_id,state:'failed'}]);
+    assert.equal(button.innerHTML.match(/<svg.*?<\/svg>/)[0],icon);
+    assert.match(button.attrs['aria-label'],/重试/);
+  }
+});
+
+test('profile and collections reuse the legacy inline entry and dark list panel', () => {
+  for(const route of ['profile','account/like']) {
+    const env=environment(); env.window.location.pathname=env.window.location.pathname.replace('/home','/'+route);
+    env.card('15049519517188099393'); env.api.tick([]);
+    const button=env.elements.get('wx-liteapp-download');
+    assert.equal(button.parentElement,route === 'profile' ? env.actions : env.tabs.parentElement);
+    assert.match(button.textContent,/批量下载/);
+    click(button); const panel=env.elements.get('wx-liteapp-download-list');
+    assert.match(panel.style.cssText,/background:#2b2b2b/);
+    assert.match(panel.style.cssText,/width:450px/);
+    assert.equal(env.api.tick([]).events.length,0);
+  }
+});
+
+test('the list panel supports keyboard dismissal and restores focus to its entry', () => {
+  const env=environment(); env.card('15049519517188099393'); env.api.tick([]);
+  const button=env.elements.get('wx-liteapp-download'); click(button);
+  const panel=env.elements.get('wx-liteapp-download-list');
+  panel.onkeydown({key:'Escape',stopPropagation(){}});
+  assert.equal(env.elements.has('wx-liteapp-download-list'),false);
+  assert.equal(button.attrs['aria-expanded'],'false');
+  assert.equal(button.focused,true);
+  assert.equal(env.api.tick([]).events.length,0);
 });

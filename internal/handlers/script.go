@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"wx_channel/internal/assets"
 	"wx_channel/internal/config"
 	"wx_channel/internal/officialaccount"
 	"wx_channel/internal/utils"
@@ -465,6 +466,7 @@ func (h *ScriptHandler) buildInjectedScripts(path string) string {
 	coreScript := fmt.Sprintf(`<script>%s</script>`, string(h.coreJS))
 	decryptScript := fmt.Sprintf(`<script>%s</script>`, string(h.decryptJS))
 	downloadScript := fmt.Sprintf(`<script>%s</script>`, string(h.downloadJS))
+	downloadUIScript := fmt.Sprintf(`<script>%s</script>`, string(assets.DownloadUIJS))
 	batchDownloadScript := fmt.Sprintf(`<script>%s</script>`, string(h.batchDownloadJS))
 	feedScript := fmt.Sprintf(`<script>%s</script>`, string(h.feedJS))
 	profileScript := fmt.Sprintf(`<script>%s</script>`, string(h.profileJS))
@@ -483,7 +485,7 @@ func (h *ScriptHandler) buildInjectedScripts(path string) string {
 	savePageContentScript := h.getSavePageContentScript()
 
 	// 基础脚本（所有页面都需要）
-	baseScripts := mittScript + eventbusScript + utilsScript + apiClientScript + keepAliveScript + fileSaverInlineScript + coreScript + decryptScript + downloadScript + batchDownloadScript + feedScript + profileScript + homeScript + preloadScript + downloadTrackerScript + captureUrlScript + savePageContentScript
+	baseScripts := mittScript + eventbusScript + utilsScript + apiClientScript + keepAliveScript + fileSaverInlineScript + coreScript + decryptScript + downloadScript + downloadUIScript + batchDownloadScript + feedScript + profileScript + homeScript + preloadScript + downloadTrackerScript + captureUrlScript + savePageContentScript
 
 	// 根据页面路径决定是否注入特定脚本
 	var pageSpecificScripts string

@@ -234,20 +234,8 @@ async function __ensure_home_download_button(forceReinject) {
   var button = document.createElement('div');
   button.id = 'wx-home-download-icon';
   button.title = '下载视频';
-  button.style.cssText = [
-    'position:fixed',
-    'z-index:99997',
-    'display:flex',
-    'align-items:center',
-    'justify-content:center',
-    'width:20px',
-    'height:20px',
-    'color:rgba(255,255,255,0.5)',
-    'cursor:pointer',
-    'transition:color 0.2s, opacity 0.2s, transform 0.2s',
-    'user-select:none'
-  ].join(';');
-  button.innerHTML = '<svg class="h-full w-full wx-home-download-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none"><path fill-rule="evenodd" clip-rule="evenodd" d="M12 3C12.3314 3 12.6 3.26863 12.6 3.6V13.1515L15.5757 10.1757C15.8101 9.94142 16.1899 9.94142 16.4243 10.1757C16.6586 10.4101 16.6586 10.7899 16.4243 11.0243L12.4243 15.0243C12.1899 15.2586 11.8101 15.2586 11.5757 15.0243L7.57574 11.0243C7.34142 10.7899 7.34142 10.4101 7.57574 10.1757C7.81005 9.94142 8.18995 9.94142 8.42426 10.1757L11.4 13.1515V3.6C11.4 3.26863 11.6686 3 12 3ZM3.6 14.4C3.93137 14.4 4.2 14.6686 4.2 15V19.2C4.2 19.5314 4.46863 19.8 4.8 19.8H19.2C19.5314 19.8 19.8 19.5314 19.8 19.2V15C19.8 14.6686 20.0686 14.4 20.4 14.4C20.7314 14.4 21 14.6686 21 15V19.2C21 20.1941 20.1941 21 19.2 21H4.8C3.80589 21 3 20.1941 3 19.2V15C3 14.6686 3.26863 14.4 3.6 14.4Z" fill="currentColor"></path></svg>';
+  button.style.cssText = __wxDownloadUI.homeIconStyle;
+  button.innerHTML = __wxDownloadUI.icon(20, 'h-full w-full wx-home-download-icon');
   button.onclick = function (event) {
     event.preventDefault();
     event.stopPropagation();
@@ -321,35 +309,7 @@ function __start_tab_monitor() {
 }
 
 function __position_home_download_button(button) {
-  if (!button) return;
-
-  var searchIcon = document.querySelector('.home-header .search-bar .h-5.w-5') ||
-    document.querySelector('.home-header .search-bar [class*="h-5"][class*="w-5"]') ||
-    document.querySelector('.home-header .search-bar');
-  var userIcon = document.querySelector('.home-header .pointer-events-auto.flex-initial.flex-shrink-0.pl-4 .h-5.w-5') ||
-    document.querySelector('.home-header .pointer-events-auto.flex-initial.flex-shrink-0.pl-4 [class*="h-5"][class*="w-5"]');
-
-  if (!searchIcon) {
-    button.style.left = 'auto';
-    button.style.top = '16px';
-    button.style.right = '64px';
-    return;
-  }
-
-  var searchRect = searchIcon.getBoundingClientRect();
-  var left = searchRect.left - 28;
-
-  if (userIcon) {
-    var userRect = userIcon.getBoundingClientRect();
-    var rightLimit = userRect.left - 24;
-    if (left > rightLimit) {
-      left = searchRect.left - 26;
-    }
-  }
-
-  button.style.left = Math.max(16, left) + 'px';
-  button.style.top = Math.max(8, searchRect.top) + 'px';
-  button.style.right = 'auto';
+  __wxDownloadUI.positionHome(button, window);
 }
 
 function __get_active_home_feed_element() {
@@ -671,7 +631,7 @@ function __show_home_download_options(profile) {
 
   var menu = document.createElement('div');
   menu.id = 'wx-download-menu';
-  menu.style.cssText = 'position:fixed;z-index:99999;background:#2b2b2b;color:#e5e5e5;border-radius:8px;padding:0;width:280px;box-shadow:0 8px 24px rgba(0,0,0,0.5);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;font-size:14px;';
+  menu.style.cssText = __wxDownloadUI.menuStyle;
 
   var title = profile.title || '未知视频';
   var shortTitle = title.length > 30 ? title.substring(0, 30) + '...' : title;

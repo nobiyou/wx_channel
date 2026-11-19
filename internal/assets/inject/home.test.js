@@ -113,6 +113,7 @@ function loadHome() {
 
   sandbox.window = sandbox;
   vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.resolve(__dirname, 'download_ui.js'), 'utf8'), sandbox);
   vm.runInContext(source, sandbox, { filename: 'home.js' });
   return { sandbox, body, createdElements, logMessages };
 }

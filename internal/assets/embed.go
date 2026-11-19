@@ -22,6 +22,9 @@ var DecryptJS []byte
 //go:embed inject/download.js
 var DownloadJS []byte
 
+//go:embed inject/download_ui.js
+var DownloadUIJS []byte
+
 //go:embed inject/home.js
 var HomeJS []byte
 

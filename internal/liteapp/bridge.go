@@ -2,6 +2,7 @@ package liteapp
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
@@ -14,6 +15,8 @@ import (
 	"runtime"
 	"sync"
 	"time"
+
+	"wx_channel/internal/assets"
 )
 
 //go:embed capture.py
@@ -124,7 +127,7 @@ func (b *Bridge) Run(ctx context.Context) error {
 		return errors.New("create LiteApp helper directory failed")
 	}
 	defer os.RemoveAll(dir)
-	for name, data := range map[string][]byte{"capture.py": helperSource, "native.js": agentSource, "page.js": pageSource, "native_pages.js": pageAgentSource, "search.js": searchPageSource} {
+	for name, data := range map[string][]byte{"capture.py": helperSource, "native.js": agentSource, "page.js": bytes.Join([][]byte{assets.DownloadUIJS, pageSource}, []byte("\n")), "native_pages.js": pageAgentSource, "search.js": searchPageSource} {
 		if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
 			b.state("helper_failed")
 			return errors.New("write LiteApp helper failed")

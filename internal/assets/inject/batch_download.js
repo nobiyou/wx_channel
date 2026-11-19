@@ -156,7 +156,7 @@ function __show_batch_download_ui__(videos, title) {
   // 创建弹窗
   var ui = document.createElement('div');
   ui.id = 'wx-batch-download-ui';
-  ui.style.cssText = 'position:fixed;top:60px;right:20px;background:#2b2b2b;color:#e5e5e5;padding:0;border-radius:8px;z-index:99999;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;font-size:14px;width:450px;max-width:calc(100vw - 40px);max-height:80vh;box-shadow:0 8px 24px rgba(0,0,0,0.5);overflow:hidden;';
+  ui.style.cssText = __wxDownloadUI.listStyle;
 
   var hasMediaTabs = __wx_batch_download_manager__.activeTab !== 'all';
   var tabStyle = 'flex:1;background:transparent;color:#bbb;border:1px solid rgba(255,255,255,0.12);padding:8px 6px;border-radius:6px;cursor:pointer;font:inherit;font-size:13px;';
@@ -635,7 +635,7 @@ function __render_batch_video_list__() {
     }
 
     var item = document.createElement('div');
-    item.style.cssText = 'display:flex;align-items:flex-start;padding:8px;background:rgba(255,255,255,0.05);border-radius:6px;cursor:pointer;transition:background 0.2s;gap:10px;';
+    item.style.cssText = __wxDownloadUI.rowStyle;
     item.onmouseover = function () { this.style.background = 'rgba(255,255,255,0.08)'; };
     item.onmouseout = function () { this.style.background = 'rgba(255,255,255,0.05)'; };
 
