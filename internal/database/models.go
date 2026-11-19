@@ -6,6 +6,8 @@ import (
 
 // BrowseRecord 表示视频浏览历史记录
 type BrowseRecord struct {
+	// PublishTime is transient page metadata for filename templates, not a DB column.
+	PublishTime     time.Time `json:"-"`
 	MetricsSnapshot string    `json:"-"`
 	ID              string    `json:"id"`
 	Title           string    `json:"title"`

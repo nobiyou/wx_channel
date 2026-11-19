@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -154,12 +155,7 @@ func (d *LocalVideoDownloader) download(ctx context.Context, request VideoDownlo
 		return VideoDownloadResult{}, errors.New("download_unavailable: cannot prepare the author directory")
 	}
 
-	filename, requiredSuffix := d.buildFilename(*browse)
-	if format != "original" {
-		suffix := "_" + utils.CleanFilenameForDownload(format+"_"+browse.Resolution)
-		filename = strings.TrimSuffix(filename, ".mp4") + suffix + ".mp4"
-		requiredSuffix += suffix
-	}
+	filename, requiredSuffix := d.buildFilename(*browse, captured != nil)
 	finalPath := utils.BuildDownloadFilePath(authorDir, filename, requiredSuffix)
 	tmpPath := utils.BuildTempDownloadPath(finalPath, recordID)
 	_ = os.Remove(tmpPath)
@@ -249,7 +245,7 @@ func (d *LocalVideoDownloader) download(ctx context.Context, request VideoDownlo
 	}, nil
 }
 
-func (d *LocalVideoDownloader) buildFilename(record database.BrowseRecord) (string, string) {
+func (d *LocalVideoDownloader) buildFilename(record database.BrowseRecord, pageSelection bool) (string, string) {
 	includeVideoID := true
 	if repo := database.NewSettingsRepository(); repo != nil && repo.GetDBUnsafe() != nil {
 		if settings, err := repo.Load(); err == nil && settings != nil {
@@ -260,16 +256,20 @@ func (d *LocalVideoDownloader) buildFilename(record database.BrowseRecord) (stri
 	if d.cfg != nil {
 		template = d.cfg.DownloadFilenameTemplate
 	}
-	filename := utils.BuildVideoFilename(utils.VideoFilenameMeta{
-		Title: record.Title, VideoID: record.ID, Author: record.Author,
-		Duration: time.Duration(record.Duration) * time.Millisecond, CreateTime: record.BrowseTime, SizeBytes: record.Size,
-	}, includeVideoID, template)
-	filename = utils.EnsureExtension(filename, ".mp4")
-	requiredSuffix := ""
-	if includeVideoID && strings.TrimSpace(template) == "" {
-		requiredSuffix = utils.VideoFilenameRequiredSuffix(filename, record.ID)
+	created := record.BrowseTime
+	quality := utils.VideoFilenameQuality{}
+	if pageSelection {
+		created = record.PublishTime
+		quality.Resolution = record.Resolution
+		_, _ = fmt.Sscanf(record.Resolution, "%dx%d", &quality.Width, &quality.Height)
+		if record.FileFormat != "original" {
+			quality.FileFormat = record.FileFormat
+		}
 	}
-	return filename, requiredSuffix
+	return utils.BuildVideoDownloadFilename(utils.VideoFilenameMeta{
+		Title: record.Title, VideoID: record.ID, Author: record.Author,
+		Duration: time.Duration(record.Duration) * time.Millisecond, CreateTime: created, SizeBytes: record.Size,
+	}, includeVideoID, template, quality)
 }
 
 func (d *LocalVideoDownloader) existingLocalFile(rawPath string) (string, os.FileInfo, bool) {

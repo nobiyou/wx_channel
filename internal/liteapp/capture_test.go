@@ -36,6 +36,17 @@ func TestDecodeNativeResponsePreservesIntegersAndMetricAbsence(t *testing.T) {
 	}
 }
 
+func TestDecodeNativeResponseUsesPreciseDurationForFilenameTemplate(t *testing.T) {
+	raw := strings.Replace(feedResponse, `"video_play_len":11`, `"video_play_len":11,"spec":[{"duration_ms":11450}]`, 1)
+	records, err := DecodeResponse(raw, time.Now())
+	if err != nil || len(records) != 1 {
+		t.Fatalf("decode failed: %v", err)
+	}
+	if records[0].Duration != 11450 {
+		t.Fatalf("duration = %d, want spec duration 11450ms", records[0].Duration)
+	}
+}
+
 func TestDecodeNativeResponseRejectsNonVideoAndInvalidMedia(t *testing.T) {
 	for _, body := range []string{
 		strings.Replace(feedResponse, `"media_type":4`, `"media_type":2`, 1),

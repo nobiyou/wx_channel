@@ -1332,97 +1332,13 @@ func (h *UploadHandler) HandleDownloadVideo(Conn *SunnyNet.HttpConn) bool {
 	}
 
 	// 生成文件名：默认仅使用标题；如配置模板，则优先按模板渲染。
-	filename := utils.BuildVideoFilename(utils.VideoFilenameMeta{
+	filename, requiredSuffix := utils.BuildVideoDownloadFilename(utils.VideoFilenameMeta{
 		Title:   req.Title,
 		VideoID: req.VideoID,
 		Author:  req.Author,
-	}, includeVideoID, filenameTemplate)
-
-	// 检查文件名中是否已经包含分辨率信息（避免重复添加）
-	hasResolutionInFilename := false
-	if req.Width > 0 && req.Height > 0 {
-		resolutionPattern := fmt.Sprintf("_%dx%d", req.Width, req.Height)
-		hasResolutionInFilename = strings.Contains(filename, resolutionPattern)
-	} else if req.Resolution != "" {
-		cleanResolution := strings.ReplaceAll(req.Resolution, " ", "")
-		cleanResolution = strings.ReplaceAll(cleanResolution, "×", "x")
-		cleanResolution = strings.ReplaceAll(cleanResolution, "X", "x")
-		hasResolutionInFilename = strings.Contains(filename, "_"+cleanResolution) || strings.Contains(filename, cleanResolution)
-	}
-
-	qualitySuffix := ""
-	// 如果有分辨率信息且文件名中还没有，添加到文件名中（与前端命名方式一致）
-	if !hasResolutionInFilename && (req.FileFormat != "" || req.Width > 0 || req.Height > 0 || req.Resolution != "") {
-		var qualityInfo string
-		if req.FileFormat != "" {
-			qualityInfo = req.FileFormat
-		} else {
-			qualityInfo = "quality"
-		}
-
-		// 优先使用 width 和 height，其次使用 resolution 字符串
-		if req.Width > 0 && req.Height > 0 {
-			qualityInfo += fmt.Sprintf("_%dx%d", req.Width, req.Height)
-		} else if req.Resolution != "" {
-			// 清理分辨率字符串，移除空格和特殊字符
-			cleanResolution := strings.ReplaceAll(req.Resolution, " ", "")
-			cleanResolution = strings.ReplaceAll(cleanResolution, "×", "x")
-			cleanResolution = strings.ReplaceAll(cleanResolution, "X", "x")
-			qualityInfo += "_" + cleanResolution
-		}
-		qualityInfo = utils.CleanFilenameForDownload(qualityInfo)
-		qualitySuffix = "_" + qualityInfo
-
-		// 在添加分辨率信息前，需要先移除扩展名
-		base := strings.TrimSuffix(filename, filepath.Ext(filename))
-		ext := filepath.Ext(filename)
-		if ext == "" {
-			ext = ".mp4"
-		}
-		filename = base + qualitySuffix + ext
-		utils.LogFileInfo("📐 [视频下载] 添加分辨率信息到文件名: %s", qualityInfo)
-	} else if hasResolutionInFilename {
-		utils.LogFileInfo("📐 [视频下载] 文件名中已包含分辨率信息，跳过添加")
-	}
-	if qualitySuffix == "" && hasResolutionInFilename {
-		// 前端可能已经带上了分辨率但没有完整的质量标识，仍保护实际存在的尾段。
-		base := strings.TrimSuffix(filename, filepath.Ext(filename))
-		resolutionSuffix := ""
-		if req.Width > 0 && req.Height > 0 {
-			resolutionSuffix = fmt.Sprintf("_%dx%d", req.Width, req.Height)
-		} else if req.Resolution != "" {
-			cleanResolution := strings.ReplaceAll(req.Resolution, " ", "")
-			cleanResolution = strings.ReplaceAll(cleanResolution, "×", "x")
-			cleanResolution = strings.ReplaceAll(cleanResolution, "X", "x")
-			resolutionSuffix = "_" + cleanResolution
-		}
-		if resolutionSuffix != "" && strings.HasSuffix(base, resolutionSuffix) {
-			qualitySuffix = resolutionSuffix
-			if req.FileFormat != "" {
-				formatSuffix := "_" + utils.CleanFilenameForDownload(req.FileFormat)
-				if strings.HasSuffix(base, formatSuffix+resolutionSuffix) {
-					qualitySuffix = formatSuffix + resolutionSuffix
-				}
-			}
-		} else if req.FileFormat != "" {
-			formatSuffix := "_" + utils.CleanFilenameForDownload(req.FileFormat)
-			if strings.HasSuffix(base, formatSuffix) {
-				qualitySuffix = formatSuffix
-			}
-		}
-	}
-
-	// 确保文件扩展名，并按实际作者目录动态计算可用长度。
-	filename = utils.EnsureExtension(filename, ".mp4")
-	requiredSuffix := ""
-	if qualitySuffix != "" {
-		requiredSuffix = qualitySuffix
-	}
-	if includeVideoID && strings.TrimSpace(filenameTemplate) == "" {
-		if videoIDSuffix := utils.VideoFilenameRequiredSuffix(filename, req.VideoID); videoIDSuffix != "" {
-			requiredSuffix = videoIDSuffix
-		}
-	}
+	}, includeVideoID, filenameTemplate, utils.VideoFilenameQuality{
+		FileFormat: req.FileFormat, Width: req.Width, Height: req.Height, Resolution: req.Resolution,
+	})
 	videoPath := utils.BuildDownloadFilePath(savePath, filename, requiredSuffix)
 
 	if !req.ForceSave {

@@ -119,6 +119,18 @@ func decodeFeed(feed map[string]any, observed time.Time) *database.BrowseRecord 
 			resolution = fmt.Sprintf("%dx%d", width, height)
 		}
 		metrics := map[string]any{}
+		duration := number(first(part, "video_play_len", "videoPlayLen")) * 1000
+		if specs, ok := part["spec"].([]any); ok && len(specs) > 0 {
+			if spec, ok := specs[0].(map[string]any); ok {
+				if ms := number(first(spec, "duration_ms", "durationMs")); ms > 0 {
+					duration = ms
+				}
+			}
+		}
+		var published time.Time
+		if seconds := number(first(feed, "createtime", "create_time", "createTime")); seconds > 0 {
+			published = time.Unix(seconds, 0).In(time.Local)
+		}
 		for _, pair := range [][3]string{{"likeCount", "like_count", "likeCount"}, {"commentCount", "comment_count", "commentCount"}, {"favCount", "fav_count", "favCount"}, {"forwardCount", "forward_count", "forwardCount"}} {
 			metrics[pair[0]] = first(feed, pair[1], pair[2])
 		}
@@ -126,10 +138,10 @@ func decodeFeed(feed map[string]any, observed time.Time) *database.BrowseRecord 
 			ID: id, Title: textValue(desc["description"]), Author: textValue(contact["nickname"]),
 			AuthorID: textValue(first(contact, "username", "user_name")),
 			// The console and legacy capture use milliseconds; native play_len is seconds.
-			Duration: number(first(part, "video_play_len", "videoPlayLen")) * 1000, Size: number(first(part, "file_size", "fileSize", "cdn_file_size", "cdnFileSize")),
+			Duration: duration, Size: number(first(part, "file_size", "fileSize", "cdn_file_size", "cdnFileSize")),
 			Resolution: resolution, CoverURL: textValue(first(part, "thumb_url", "thumbUrl", "cover_url", "coverUrl")),
 			VideoURL: mediaURL, DecryptKey: textValue(first(part, "decode_key", "decodeKey")),
-			BrowseTime: observed, PageURL: PageURL,
+			BrowseTime: observed, PublishTime: published, PageURL: PageURL,
 			LikeCount: number(metrics["likeCount"]), CommentCount: number(metrics["commentCount"]),
 			FavCount: number(metrics["favCount"]), ForwardCount: number(metrics["forwardCount"]),
 			MetricsSnapshot: database.CaptureVideoMetrics(metrics, "wechat_api", observed),

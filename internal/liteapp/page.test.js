@@ -90,6 +90,15 @@ const row = (env, id) => env.elements.get('batch-list')?.children.find(item => i
 const start = env => click(env.elements.get('batch-download-btn'));
 const choosePrimary = env => click(env.elements.get('wx-download-menu').querySelector('.download-option'));
 
+test('download snapshot preserves the plain title used by legacy filenames', () => {
+  const env = environment(), component = env.feed('123', true);
+  component.props.feed.objectDesc.media[0].fullUrl = 'https://example.test/original';
+  component.props.feed.objectDesc.description = '  <em>原始标题</em>  ';
+  env.api.tick([]); click(env.elements.get('wx-liteapp-download')); choosePrimary(env);
+  const event = env.api.tick([]).events[0];
+  assert.equal(JSON.parse(event.raw).objectDesc.description, '原始标题');
+});
+
 test('home and detail open the legacy options menu before choosing a video format or cover', () => {
   for (const route of ['home', 'feed']) {
     const env = environment(); env.window.location.pathname = env.window.location.pathname.replace('/home', '/' + route);

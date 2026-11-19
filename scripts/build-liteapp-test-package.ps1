@@ -48,6 +48,7 @@ $config = @'
 port: 2125
 default_port: 2125
 download_dir: downloads
+download_filename_template: ""
 log_file: logs/wx_channel-liteapp-native-test.log
 cloud_enabled: false
 radar_enabled: false

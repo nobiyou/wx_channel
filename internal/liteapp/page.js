@@ -1,6 +1,6 @@
 (function (root) {
   'use strict';
-  const version = 7, key = '__wxChannelLiteAppPage';
+  const version = 8, key = '__wxChannelLiteAppPage';
   if (root[key]?.version === version) return;
   root[key]?.dispose();
   const document = root.document;
@@ -64,15 +64,19 @@
   }
   function snapshot(feed) {
     const media = feed.objectDesc.media[0], part = {};
+    // Match WXU.format_feed's title cleanup before passing it to the backend.
+    const title = document.createElement('div');
+    title.innerHTML = feed.objectDesc.description || '';
     for (const name of ['url', 'urlToken', 'decodeKey', 'videoPlayLen', 'width', 'height', 'fileSize', 'cdnFileSize', 'thumbUrl', 'coverUrl', 'fullUrl', 'fullURL', 'fullThumbUrl', 'fullWidth', 'fullHeight', 'fullFileSize', 'spec']) {
       if (media[name] !== undefined) part[name] = media[name];
     }
     part.thumbUrl = media.thumbUrl || media.coverUrl || feed.thumbUrl || feed.coverUrl || '';
     const value = { id: feed.id, contact: { nickname: feed.contact?.nickname || '', username: feed.contact?.username || '' },
-      objectDesc: { mediaType: 4, description: feed.objectDesc.description || '', media: [part] } };
+      objectDesc: { mediaType: 4, description: (title.textContent || title.innerText || '').trim(), media: [part] } };
     for (const name of ['likeCount', 'commentCount', 'favCount', 'forwardCount', 'createtime']) {
       if (feed[name] !== undefined) value[name] = feed[name];
     }
+    value.createtime = feed.createtime || feed.createTime || feed.create_time || 0;
     return JSON.stringify(value);
   }
   function hidePanel() { batch?.dispose(); button?.setAttribute('aria-expanded','false'); }

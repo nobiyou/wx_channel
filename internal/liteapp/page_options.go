@@ -43,10 +43,12 @@ func resolvePageOptions(request PageDownload, record database.BrowseRecord) (*da
 				FullURLUpper string `json:"fullURL"`
 				FullWidth    int64  `json:"fullWidth"`
 				FullHeight   int64  `json:"fullHeight"`
+				FullFileSize int64  `json:"fullFileSize"`
 				Spec         []struct {
 					FileFormat string `json:"fileFormat"`
 					Width      int64  `json:"width"`
 					Height     int64  `json:"height"`
+					FileSize   int64  `json:"fileSize"`
 				} `json:"spec"`
 			} `json:"media"`
 		} `json:"objectDesc"`
@@ -65,6 +67,9 @@ func resolvePageOptions(request PageDownload, record database.BrowseRecord) (*da
 		if media.FullWidth > 0 && media.FullHeight > 0 {
 			record.Resolution = fmt.Sprintf("%dx%d", media.FullWidth, media.FullHeight)
 		}
+		if media.FullFileSize > 0 {
+			record.Size = media.FullFileSize
+		}
 		return &record, nil
 	}
 	if len(media.Spec) > 64 {
@@ -74,6 +79,8 @@ func resolvePageOptions(request PageDownload, record database.BrowseRecord) (*da
 		if spec.FileFormat == request.FileFormat {
 			record.FileFormat = spec.FileFormat
 			record.Resolution = ""
+			// A different rendition's size is not the selected file's size.
+			record.Size = spec.FileSize
 			if spec.Width > 0 && spec.Height > 0 {
 				record.Resolution = fmt.Sprintf("%dx%d", spec.Width, spec.Height)
 			}
