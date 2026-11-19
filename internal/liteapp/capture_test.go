@@ -31,8 +31,8 @@ func TestDecodeNativeResponsePreservesIntegersAndMetricAbsence(t *testing.T) {
 	if err != nil || m.LikeCount == nil || *m.LikeCount != 0 || m.CommentCount != nil || m.Source != "wechat_api" {
 		t.Fatal("metric absence/provenance lost")
 	}
-	if !strings.Contains(r.PageURL, "liteapp.weixin.qq.com") {
-		t.Fatal("capture origin missing")
+	if r.PageURL != PageURL {
+		t.Fatal("API capture must retain its origin without inventing a page path")
 	}
 }
 

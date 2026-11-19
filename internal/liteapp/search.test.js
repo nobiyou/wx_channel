@@ -10,7 +10,9 @@ function environment(api) {
   const root = { location: { origin: 'https://liteapp.weixin.qq.com', pathname: '/a/finder/wxalite28e098851253e34f4777f7ca024236fd/pages/lite/home' },
     document: { getElementById: () => ({ __vue_app__: {} }) }, webpackChunk: chunks,
     setTimeout(fn) { timers.set(1,fn); return 1; }, clearTimeout(id) { timers.delete(id); } };
-  vm.runInNewContext(fs.readFileSync(`${__dirname}/search.js`, 'utf8'), { globalThis: root, URL });
+  const context={globalThis:root,URL};
+  vm.runInNewContext(fs.readFileSync(`${__dirname}/route.js`, 'utf8'),context);
+  vm.runInNewContext(fs.readFileSync(`${__dirname}/search.js`, 'utf8'),context);
   return { root, api: root.__wxChannelLiteAppSearch, timers };
 }
 const settle = () => new Promise(resolve => setImmediate(resolve));
@@ -50,6 +52,9 @@ test('unsupported pages and unavailable modules never advertise search readiness
   other.root.location.origin = 'https://example.com';
   assert.equal(other.api.tick([], []).ready, false);
   assert.equal(other.root.__wxChannelLiteAppSearch, undefined);
+  const noVue = environment({ finderSearch() { throw new Error('must not be invoked'); } });
+  noVue.root.document.getElementById = () => ({});
+  assert.equal(noVue.api.tick([], []).ready, false);
 });
 
 test('the existing 100 character search limit counts Unicode characters', async () => {
@@ -60,4 +65,13 @@ test('the existing 100 character search limit counts Unicode characters', async 
   assert.equal(tick.responses.length, 0);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].query, keyword);
+});
+
+test('search remains usable under a different Finder application ID', async () => {
+  for(const app of ['wxalite0123456789abcdef0123456789abcdef','wxaliteclient_v2-2026']) {
+    const calls=[],env=environment({async finderSearch(payload) {calls.push(payload);return {errCode:0};}});
+    env.root.location.pathname=`/a/finder/${app}/pages/lite/s`;
+    assert.equal(env.api.tick([{request_id:'dynamic-app',keyword:'测试',type:3,timeout_ms:1000}],[]).ready,true);
+    await settle(); assert.equal(calls.length,1);
+  }
 });

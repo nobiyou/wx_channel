@@ -17,7 +17,8 @@ import (
 	"wx_channel/internal/utils"
 )
 
-const PageURL = "https://liteapp.weixin.qq.com/a/finder/wxalite28e098851253e34f4777f7ca024236fd"
+// API captures have no verified page context; retain only their origin.
+const PageURL = "https://liteapp.weixin.qq.com"
 const maxResponseBytes = 2 << 20
 
 // DecodeResponse preserves JSON integers, including uint64 IDs and decode keys.
@@ -148,25 +149,36 @@ func NewStore() *Store { return &Store{repo: database.NewBrowseHistoryRepository
 
 // PrepareDownload admits only the exact feed captured by a page click. It never
 // chooses an item from the last API response or from the preloaded browse list.
-func (s *Store) PrepareDownload(id, raw string, observed time.Time) error {
-	if id == "" || len(raw) > 65536 {
+func (s *Store) PrepareDownload(request PageDownload, observed time.Time) error {
+	if request.RecordID == "" || len(request.Raw) > 65536 {
 		return errors.New("invalid LiteApp page selection")
 	}
-	records, err := DecodeResponse(raw, observed)
-	if err != nil || len(records) != 1 || records[0].ID != id {
+	records, err := DecodeResponse(request.Raw, observed)
+	if err != nil || len(records) != 1 || records[0].ID != request.RecordID {
 		return errors.New("LiteApp page selection does not match its video")
 	}
-	_, err = s.Accept(raw, observed)
+	if request.SourceURL != "" {
+		source, err := finderPageURL(request.SourceURL)
+		if err != nil {
+			return err
+		}
+		records[0].PageURL = source
+	}
+	_, err = s.save(records)
 	return err
 }
 
 func (s *Store) Accept(raw string, observed time.Time) (int, error) {
-	if database.GetDB() == nil {
-		return 0, errors.New("LiteApp browse database is unavailable")
-	}
 	records, err := DecodeResponse(raw, observed)
 	if err != nil {
 		return 0, err
+	}
+	return s.save(records)
+}
+
+func (s *Store) save(records []*database.BrowseRecord) (int, error) {
+	if database.GetDB() == nil {
+		return 0, errors.New("LiteApp browse database is unavailable")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -176,6 +188,11 @@ func (s *Store) Accept(raw string, observed time.Time) (int, error) {
 			return i, errors.New("read LiteApp browse record failed")
 		}
 		if existing != nil {
+			if record.PageURL == PageURL {
+				if source, err := finderPageURL(existing.PageURL); err == nil {
+					record.PageURL = source
+				}
+			}
 			record.CreatedAt = existing.CreatedAt
 			record.BrowseTime = existing.BrowseTime
 			if record.DecryptKey == "" {

@@ -42,7 +42,7 @@ func (app *App) startNativeCapture(parent context.Context) func() {
 	if downloadsDir, err := app.Cfg.GetResolvedDownloadsDir(); err == nil {
 		downloader := mcpserver.NewLocalVideoDownloader(mcpserver.VideoDownloaderDependencies{Config: app.Cfg, DownloadsDir: downloadsDir, Engine: app.GopeedService})
 		bridge.SetPageDownloader(func(ctx context.Context, request liteapp.PageDownload) error {
-			if err := store.PrepareDownload(request.RecordID, request.Raw, time.Now()); err != nil {
+			if err := store.PrepareDownload(request, time.Now()); err != nil {
 				return err
 			}
 			_, err := downloader.Download(ctx, mcpserver.VideoDownloadRequest{RecordID: request.RecordID, ForceRedownload: request.ForceRedownload})

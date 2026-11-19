@@ -1,13 +1,12 @@
 (function (root) {
   'use strict';
-  const key = '__wxChannelLiteAppSearch', version = 1;
+  const key = '__wxChannelLiteAppSearch', version = 2;
   if (root[key]?.version === version) return;
   root[key]?.dispose();
   const runs = new Map();
   let api, lease, disposed = false;
   function supported() {
-    return root.location.origin === 'https://liteapp.weixin.qq.com' &&
-      root.location.pathname.startsWith('/a/finder/wxalite28e098851253e34f4777f7ca024236fd/pages/lite/') &&
+    return !!root.__wxChannelLiteAppRoute?.resolve(root.location) &&
       !!root.document.getElementById('app')?.__vue_app__;
   }
   function resolveAPI() {

@@ -1,17 +1,16 @@
 (function (root) {
   'use strict';
-  const version = 5, key = '__wxChannelLiteAppPage';
+  const version = 6, key = '__wxChannelLiteAppPage';
   if (root[key]?.version === version) return;
   root[key]?.dispose();
   const document = root.document;
   const ui = root.__wxDownloadUI;
   const batch = root.__wxChannelLiteAppBatch;
-  const base = '/a/finder/wxalite28e098851253e34f4777f7ca024236fd';
   let button, label, status, lease, buttonMode, pending = null, pendingRecord, resolveDownload, sequence = 0, events = [], feedback = '', feedbackID = '', pendingPage = '', lastPage = '';
   const instance = Date.now().toString(36) + Math.random().toString(36).slice(2, 12);
   function supported() {
-    return root.location.origin === 'https://liteapp.weixin.qq.com' &&
-      ['home', 'feed', 'profile', 's', 'account/like'].some(page => root.location.pathname === base + '/pages/lite/' + page) &&
+    const route = root.__wxChannelLiteAppRoute?.resolve(root.location);
+    return !!route && ['home', 'feed', 'profile', 's', 'account/like'].includes(route.page) &&
       !!document.getElementById('app')?._vnode;
   }
   function renderedBounds(element) {
@@ -85,7 +84,7 @@
     pending = instance + '-' + (++sequence);
     pendingRecord = feed.id;
     const completion = new Promise(resolve => { resolveDownload = resolve; });
-    events.push({ request_id: pending, record_id: feed.id, raw, force_redownload: force }); refresh();
+    events.push({ request_id: pending, record_id: feed.id, raw, source_url: root.__wxChannelLiteAppRoute.resolve(root.location).url, force_redownload: force }); refresh();
     return completion;
   }
   function renderPanel(cards) {

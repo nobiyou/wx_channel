@@ -1,6 +1,6 @@
 // Loaded only after the helper verifies the supported flue.dll SHA256.
 // Commands and results stay on the private helper pipe; no localhost endpoint.
-(function (pageSource, searchSource) {
+(function (pageSource, searchSource, routeSource) {
   'use strict';
   const signatures = [
     [0x2864a20, '415741564154565755534881eca00200000f29b424900200'],
@@ -127,7 +127,8 @@
             typeof event.record_id !== 'string' || !/^[0-9]{1,32}$/.test(event.record_id) ||
             typeof event.raw !== 'string' || event.raw.length > 65536) continue;
           send({ kind: 'page_download', request_id: event.request_id, record_id: event.record_id, raw: event.raw,
-            force_redownload: event.force_redownload === true, cancel: event.cancel === true });
+            force_redownload: event.force_redownload === true, cancel: event.cancel === true,
+            source_url: typeof event.source_url === 'string' && event.source_url.length <= 2048 ? event.source_url : '' });
         }
       } catch (_) { failures++; }
     }
@@ -155,7 +156,7 @@
       }
       page.cancelled?.clear();
       const source = stopped ? 'globalThis.__wxChannelLiteAppPage?.dispose();globalThis.__wxChannelLiteAppSearch?.dispose();return {mounted:false};' :
-        'if(location.origin!=="https://liteapp.weixin.qq.com"||!location.pathname.startsWith("/a/finder/wxalite28e098851253e34f4777f7ca024236fd/"))return {mounted:false};' +
+        routeSource + '\nif(!globalThis.__wxChannelLiteAppRoute?.resolve(location)){globalThis.__wxChannelLiteAppPage?.dispose();globalThis.__wxChannelLiteAppSearch?.dispose();return {mounted:false};}' +
         pageSource + '\n' + searchSource +
         '\nconst page=globalThis.__wxChannelLiteAppPage?.tick(' + JSON.stringify(acks) + ')||{mounted:false};' +
         'return {...page,search:globalThis.__wxChannelLiteAppSearch?.tick(' + JSON.stringify(commands) + ',' + JSON.stringify(cancelled) + ')||{ready:false,responses:[]}};';
@@ -193,4 +194,4 @@
   setInterval(() => send({ kind: 'page_health', mounted: Array.from(pages.values()).filter(p => p.active).length,
     candidates: pages.size, executions: nextCall, read_failures: failures,
     search_ready: Array.from(pages.values()).filter(p => p.searchReady && Date.now() - p.searchSeen < 6000 && valid(p.inner)).length }), 5000);
-})(liteappPageSource, typeof liteappSearchSource === 'string' ? liteappSearchSource : '');
+})(liteappPageSource, typeof liteappSearchSource === 'string' ? liteappSearchSource : '', typeof liteappRouteSource === 'string' ? liteappRouteSource : '');

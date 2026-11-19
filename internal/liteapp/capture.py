@@ -69,6 +69,7 @@ def main():
     page_source = pathlib.Path(__file__).with_name('page.js').read_text(encoding='utf-8') if args.page_buttons else ''
     source += '\nconst liteappPageSource = ' + json.dumps(page_source) + ';\n'
     source += 'const liteappSearchSource = ' + json.dumps(pathlib.Path(__file__).with_name('search.js').read_text(encoding='utf-8')) + ';\n'
+    source += 'const liteappRouteSource = ' + json.dumps(pathlib.Path(__file__).with_name('route.js').read_text(encoding='utf-8')) + ';\n'
     source += pathlib.Path(__file__).with_name('native_pages.js').read_text(encoding='utf-8')
     events = queue.Queue(maxsize=32)
     blocked = set()

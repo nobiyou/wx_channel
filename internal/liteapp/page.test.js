@@ -63,6 +63,7 @@ function environment(deferControls = false) {
   };
   Object.assign(window, { URL:TestURL, Blob, Map, Set, console: {log(){},warn(){},error(){}}, navigator: {userAgent:'test'}, confirm:()=>true });
   const context = vm.createContext(window);
+  vm.runInNewContext(fs.readFileSync(`${__dirname}/route.js`, 'utf8'), context);
   vm.runInNewContext(fs.readFileSync(`${__dirname}/../assets/inject/download_ui.js`, 'utf8'), context);
   vm.runInNewContext(fs.readFileSync(`${__dirname}/batch.js`, 'utf8')
     .replace('/*__WX_DOWNLOAD_JS__*/', fs.readFileSync(`${__dirname}/../assets/inject/download.js`, 'utf8'))
@@ -351,4 +352,27 @@ test('the legacy export control retains the complete signed URL and exact string
   assert.equal(entries[0].key,'18446744073709551615');
   assert.equal(entries[0].url,'https://video.example/ordinary.mp4?token=value%2Fkept&foo=bar');
   assert.equal(env.api.tick([]).events.length,0);
+});
+
+test('download controls discover different Finder application IDs and bind clicks to the actual page', () => {
+  for (const app of ['wxalite0123456789abcdef0123456789abcdef', 'wxaliteclient_v2-2026']) {
+    for (const route of ['home','feed','profile','account/like']) {
+      const env=environment();
+      env.window.location.pathname=`/a/finder/${app}/pages/lite/${route}`;
+      if (route==='home'||route==='feed') env.feed('18446744073709551615',true);
+      else env.card('18446744073709551615');
+      assert.equal(env.api.tick([]).mounted,true,app+'/'+route);
+      const button=env.elements.get('wx-liteapp-download'); assert.equal(button.disabled,false);
+      click(button);
+      if(route==='profile'||route==='account/like') { click(row(env,'18446744073709551615')); start(env); }
+      assert.equal(env.api.tick([]).events[0].source_url,env.window.location.origin+env.window.location.pathname);
+    }
+  }
+});
+
+test('a change of Finder application cannot reuse previously selected list items', () => {
+  const env=environment(); env.card('1'); env.api.tick([]); click(env.elements.get('wx-liteapp-download')); click(row(env,'1'));
+  const oldStart=env.elements.get('batch-download-btn');
+  env.window.location.pathname=env.window.location.pathname.replace(/wxalite[^/]+/,'wxaliteanother_app');
+  click(oldStart); assert.equal(env.api.tick([]).events.length,0);
 });

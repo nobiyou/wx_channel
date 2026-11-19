@@ -50,14 +50,14 @@ func TestSelectedPageFeedMustMatchBeforeSaving(t *testing.T) {
 		{"another-feed", feedResponse},
 		{"18446744073709551615", `{"items":[` + strings.TrimPrefix(feedResponse, "{")},
 	} {
-		if err := store.PrepareDownload(input.id, input.raw, time.Now()); err == nil {
+		if err := store.PrepareDownload(PageDownload{RecordID: input.id, Raw: input.raw}, time.Now()); err == nil {
 			t.Fatal("unverified page selection accepted")
 		}
 	}
 	if count, _ := database.NewBrowseHistoryRepository().Count(); count != 0 {
 		t.Fatal("mismatched selection mutated browse records")
 	}
-	if err := store.PrepareDownload("18446744073709551615", feedResponse, time.Now()); err != nil {
+	if err := store.PrepareDownload(PageDownload{RecordID: "18446744073709551615", Raw: feedResponse}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -66,10 +66,10 @@ func TestPageDownloadProtocolIsSeparateFromPreloadedCapture(t *testing.T) {
 	bridge := New(Options{}, func(string, time.Time) (int, error) { t.Fatal("page click entered preload handler"); return 0, nil })
 	var selected PageDownload
 	bridge.pageRequest = func(request PageDownload) { selected = request }
-	if err := bridge.consume(strings.NewReader(`{"kind":"page_download","request_id":"page-1","record_id":"18446744073709551615","raw":"{}"}` + "\n")); err != nil {
+	if err := bridge.consume(strings.NewReader(`{"kind":"page_download","request_id":"page-1","record_id":"18446744073709551615","raw":"{}","source_url":"https://liteapp.weixin.qq.com/a/finder/wxaliteclient_v2-2026/pages/lite/home"}` + "\n")); err != nil {
 		t.Fatal(err)
 	}
-	if selected.RecordID != "18446744073709551615" || selected.RequestID != "page-1" || selected.Raw != "{}" {
+	if selected.RecordID != "18446744073709551615" || selected.RequestID != "page-1" || selected.Raw != "{}" || selected.SourceURL != PageURL+"/a/finder/wxaliteclient_v2-2026/pages/lite/home" {
 		t.Fatal("selected page envelope changed")
 	}
 	if bridge.Snapshot().Responses != 0 {

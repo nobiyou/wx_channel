@@ -28,6 +28,9 @@ var agentSource []byte
 //go:embed page.js
 var pageSource []byte
 
+//go:embed route.js
+var routeSource []byte
+
 //go:embed batch.js
 var batchPageSource []byte
 
@@ -49,6 +52,7 @@ type PageDownload struct {
 	Raw             string `json:"raw"`
 	ForceRedownload bool   `json:"force_redownload,omitempty"`
 	Cancel          bool   `json:"cancel,omitempty"`
+	SourceURL       string `json:"source_url,omitempty"`
 }
 
 type Options struct {
@@ -138,7 +142,7 @@ func (b *Bridge) Run(ctx context.Context) error {
 		return errors.New("create LiteApp helper directory failed")
 	}
 	defer os.RemoveAll(dir)
-	for name, data := range map[string][]byte{"capture.py": helperSource, "native.js": agentSource, "page.js": pageScript(), "native_pages.js": pageAgentSource, "search.js": searchPageSource} {
+	for name, data := range map[string][]byte{"capture.py": helperSource, "native.js": agentSource, "route.js": routeSource, "page.js": pageScript(), "native_pages.js": pageAgentSource, "search.js": searchPageSource} {
 		if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
 			b.state("helper_failed")
 			return errors.New("write LiteApp helper failed")
@@ -247,6 +251,7 @@ func (b *Bridge) consume(input io.Reader) error {
 			Error           string `json:"error"`
 			ForceRedownload bool   `json:"force_redownload"`
 			Cancel          bool   `json:"cancel"`
+			SourceURL       string `json:"source_url"`
 		}
 		if json.Unmarshal(scanner.Bytes(), &event) != nil {
 			return errors.New("invalid LiteApp helper protocol")
@@ -270,11 +275,11 @@ func (b *Bridge) consume(input io.Reader) error {
 			continue
 		}
 		if event.Kind == "page_download" {
-			if event.RequestID == "" || len(event.RequestID) > 100 || event.RecordID == "" || len(event.RecordID) > 32 || len(event.Raw) > 65536 {
+			if event.RequestID == "" || len(event.RequestID) > 100 || event.RecordID == "" || len(event.RecordID) > 32 || len(event.Raw) > 65536 || len(event.SourceURL) > 2048 {
 				return errors.New("invalid LiteApp page request")
 			}
 			if b.pageRequest != nil {
-				b.pageRequest(PageDownload{RequestID: event.RequestID, RecordID: event.RecordID, Raw: event.Raw, ForceRedownload: event.ForceRedownload, Cancel: event.Cancel})
+				b.pageRequest(PageDownload{RequestID: event.RequestID, RecordID: event.RecordID, Raw: event.Raw, ForceRedownload: event.ForceRedownload, Cancel: event.Cancel, SourceURL: event.SourceURL})
 			}
 			continue
 		}

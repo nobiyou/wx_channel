@@ -3,6 +3,34 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
+test('the native execution gate uses dynamic Finder routes before mounting page and search controls', () => {
+  const source = fs.readFileSync(`${__dirname}/native_pages.js`, 'utf8');
+  const start = source.indexOf('      const source = stopped ?');
+  const end = source.indexOf('\n      const code =', start);
+  assert.ok(start >= 0 && end > start);
+  const code = vm.runInNewContext(source.slice(start, end) + '\nsource;', {
+    stopped: false, routeSource: fs.readFileSync(`${__dirname}/route.js`, 'utf8'),
+    pageSource: 'globalThis.__wxChannelLiteAppPage={tick:()=>({mounted:true})};',
+    searchSource: 'globalThis.__wxChannelLiteAppSearch={tick:()=>({ready:true,responses:[]})};',
+    acks: [], commands: [], cancelled: []
+  });
+  for (const app of ['wxalite28e098851253e34f4777f7ca024236fd', 'wxaliteclient_v2-2026']) {
+    const root = { location: { origin: 'https://liteapp.weixin.qq.com', pathname: `/a/finder/${app}/pages/lite/home` } };
+    const result = vm.runInNewContext('(()=>{' + code + '})()', root);
+    assert.equal(result.mounted, true, app);
+    assert.equal(result.search.ready, true, app);
+  }
+  for (const location of [
+    { origin: 'https://example.com', pathname: '/a/finder/wxaliteclient_v2-2026/pages/lite/home' },
+    { origin: 'https://liteapp.weixin.qq.com', pathname: '/a/other/wxaliteclient_v2-2026/pages/lite/home' }
+  ]) {
+    let disposed = 0;
+    const root = { location, __wxChannelLiteAppPage: { dispose() { disposed++; } }, __wxChannelLiteAppSearch: { dispose() { disposed++; } } };
+    assert.equal(vm.runInNewContext('(()=>{' + code + '})()', root).mounted, false);
+    assert.equal(disposed, 2);
+  }
+});
+
 test('any page ABI mismatch prevents all page hooks and native calls', () => {
   const source = fs.readFileSync(`${__dirname}/native_pages.js`, 'utf8');
   const signatures = [...source.matchAll(/\[(0x[0-9a-f]+), '([0-9a-f]{48})'\]/g)];
