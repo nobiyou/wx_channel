@@ -53,7 +53,7 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(&cfgFile, "config", "", "config file (default is $HOME/.wx_channel/config.yaml)")
 	rootCmd.PersistentFlags().IntVarP(&port, "port", "p", 0, "Proxy server network port")
 	rootCmd.PersistentFlags().StringVarP(&dev, "dev", "d", "", "Proxy server network device")
-	rootCmd.Flags().StringVar(&liteAppOptions.DLL, "liteapp-dll", "", "启用 LiteApp 采集：原生 Windows x64 DLL 的绝对路径")
+	rootCmd.Flags().StringVar(&liteAppOptions.DLL, "liteapp-dll", liteapp.DefaultDLL(), "LiteApp 原生 DLL：内置版本默认使用 embedded，也可指定 DLL 绝对路径")
 
 	// 绑定标志到 viper
 	_ = viper.BindPFlag("port", rootCmd.PersistentFlags().Lookup("port"))

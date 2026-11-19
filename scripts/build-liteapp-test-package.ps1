@@ -1,12 +1,11 @@
 param([string]$OutputDir = '', [string]$NativeDLL = '')
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
-if (-not $OutputDir) { $OutputDir = Join-Path $repoRoot 'release\v5.7.20-liteapp-native-test-20261119' }
+if (-not $OutputDir) { $OutputDir = Join-Path $repoRoot 'release\v5.7.20-liteapp-embedded-test-20261119' }
 $OutputDir = [IO.Path]::GetFullPath($OutputDir)
-$name = 'wx_channel_v5.7.20_liteapp_native_test_20261119_win64'
+$name = 'wx_channel_v5.7.20_liteapp_embedded_test_20261119_win64'
 $package = Join-Path $OutputDir $name
 if (Test-Path -LiteralPath $package) { throw 'Package directory already exists; choose a new output directory' }
-New-Item -ItemType Directory -Path (Join-Path $package 'runtime'),(Join-Path $package 'licenses') -Force | Out-Null
 $utf8 = [Text.UTF8Encoding]::new($false)
 if (-not $NativeDLL) {
     & (Join-Path $PSScriptRoot 'build-liteapp-native.ps1') -OutputDir (Join-Path $repoRoot '.codex-cache\native-dll-build') -Test
@@ -14,15 +13,36 @@ if (-not $NativeDLL) {
     $NativeDLL = Join-Path $repoRoot '.codex-cache\native-dll-build\wx_channel_liteapp.dll'
 }
 if (-not [IO.Path]::IsPathRooted($NativeDLL) -or -not (Test-Path -LiteralPath $NativeDLL -PathType Leaf)) { throw 'NativeDLL must point to an already verified absolute DLL path' }
-Copy-Item -LiteralPath $NativeDLL -Destination (Join-Path $package 'runtime\wx_channel_liteapp.dll')
+New-Item -ItemType Directory -Path (Join-Path $package 'licenses') -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path $repoRoot 'native\third_party\minhook\LICENSE.txt') -Destination (Join-Path $package 'licenses\MinHook.txt')
+$embeddedDir = [IO.Path]::GetFullPath((Join-Path $repoRoot 'internal\liteapp\runtime'))
+$embeddedDLL = Join-Path $embeddedDir 'wx_channel_liteapp.dll'
+$hadEmbeddedDir = Test-Path -LiteralPath $embeddedDir -PathType Container
+$previousPayload = $null
+if (Test-Path -LiteralPath $embeddedDLL) { $previousPayload = [IO.File]::ReadAllBytes($embeddedDLL) }
+$nativeHash = (Get-FileHash -LiteralPath $NativeDLL -Algorithm SHA256).Hash.ToLowerInvariant()
 Push-Location $repoRoot
 try {
+    New-Item -ItemType Directory -Path $embeddedDir -Force | Out-Null
+    [IO.File]::WriteAllBytes($embeddedDLL, [IO.File]::ReadAllBytes($NativeDLL))
     # Keep Go/cgo's compiler unchanged; only the injected DLL requires MSVC.
-    & go build -mod=vendor -tags=zombiezen_sqlite "-ldflags=-s -w -extldflags '-static'" -o (Join-Path $package 'wx_channel_liteapp_test.exe') .
+    & go build -mod=vendor '-tags=zombiezen_sqlite,liteapp_embedded' "-ldflags=-s -w -extldflags '-static'" -o (Join-Path $package 'wx_channel_liteapp_test.exe') .
     if ($LASTEXITCODE -ne 0) { throw 'Native test assistant build failed' }
     $commit = & git rev-parse HEAD
-} finally { Pop-Location }
+} finally {
+    try {
+        if ($null -ne $previousPayload) {
+            [IO.File]::WriteAllBytes($embeddedDLL, [byte[]]$previousPayload)
+        } elseif (Test-Path -LiteralPath $embeddedDLL) {
+            Remove-Item -LiteralPath $embeddedDLL -Force
+        }
+        if (-not $hadEmbeddedDir -and (Test-Path -LiteralPath $embeddedDir) -and
+            -not (Get-ChildItem -LiteralPath $embeddedDir -Force | Select-Object -First 1)) {
+            # No recursive removal: never delete another build's files.
+            Remove-Item -LiteralPath $embeddedDir -ErrorAction Stop
+        }
+    } finally { Pop-Location }
+}
 Copy-Item -LiteralPath (Join-Path $repoRoot 'web') -Destination $package -Recurse
 $config = @'
 port: 2125
@@ -48,7 +68,7 @@ $launcher = @'
 @echo off
 setlocal
 cd /d "%~dp0"
-"%~dp0wx_channel_liteapp_test.exe" --config "%~dp0config.yaml" --liteapp-dll "%~dp0runtime\wx_channel_liteapp.dll" %*
+"%~dp0wx_channel_liteapp_test.exe" --config "%~dp0config.yaml" %*
 set "test_result=%errorlevel%"
 if not "%test_result%"=="0" pause
 exit /b %test_result%
@@ -57,6 +77,7 @@ exit /b %test_result%
 $metadata = [ordered]@{
     name = $name; source_commit = $commit.Trim(); source_dirty = $true
     platform = 'windows/amd64'; transport = 'native-dll'; compiler = 'MSVC /MT'
+    dll_embedded = $true; embedded_dll_sha256 = $nativeHash
     python_required = $false; frida_required = $false
     entrypoint = 'start-test.cmd'; config = 'config.yaml'
     supported_flue_sha256 = '852ace3fc1d2d865ac99f3b87bf83c28595a5076577ce498801a9eab2b74fe48'

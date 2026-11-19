@@ -104,9 +104,8 @@ func (b *Bridge) state(state string) {
 	}
 }
 
-// Run owns the native DLL session until shutdown. An explicit DLL path keeps
-// enabling capture reversible and avoids changing the user's environment.
-func (b *Bridge) Run(ctx context.Context) error {
+// Run owns the native DLL session and any extracted payload until shutdown.
+func (b *Bridge) Run(ctx context.Context) (result error) {
 	if b.options.DLL == "" {
 		return nil
 	}
@@ -114,11 +113,30 @@ func (b *Bridge) Run(ctx context.Context) error {
 		b.state("unsupported_platform")
 		return errors.New("LiteApp capture requires Windows x64")
 	}
-	if !filepath.IsAbs(b.options.DLL) {
+	dll := b.options.DLL
+	if dll == "embedded" {
+		var cleanup func() error
+		dll, cleanup, result = extractBundledDLL()
+		if result != nil {
+			b.state("helper_failed")
+			return result
+		}
+		defer func() {
+			// A retained module can still be referenced by browser threads.
+			if errors.Is(result, errNativeRetained) {
+				return
+			}
+			if err := cleanup(); err != nil {
+				b.state("helper_failed")
+				result = errors.Join(result, err)
+			}
+		}()
+	}
+	if !filepath.IsAbs(dll) {
 		b.state("invalid_options")
 		return errors.New("LiteApp capture requires an absolute DLL path")
 	}
-	if info, err := os.Stat(b.options.DLL); err != nil || !info.Mode().IsRegular() {
+	if info, err := os.Stat(dll); err != nil || !info.Mode().IsRegular() {
 		b.state("invalid_options")
 		return errors.New("LiteApp native DLL is unavailable")
 	}
@@ -152,7 +170,7 @@ func (b *Bridge) Run(ctx context.Context) error {
 		}
 	})
 	b.pageRequest = downloads.accept
-	err := runNativeTransport(runCtx, b.options.DLL, b.download != nil, controls, func(event any) error {
+	err := runNativeTransport(runCtx, dll, b.download != nil, controls, func(event any) error {
 		raw, err := json.Marshal(event)
 		if err != nil {
 			return errors.New("encode native LiteApp event failed")

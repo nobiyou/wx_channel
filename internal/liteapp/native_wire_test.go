@@ -14,6 +14,7 @@ func TestNativeDLLHasNoInterpreterOrCompilerRuntimeDependency(t *testing.T) {
 	if path == "" {
 		t.Skip("requires the locally built native test DLL")
 	}
+	path = nativeDLLForTest(t, path)
 	file, err := pe.Open(path)
 	if err != nil {
 		t.Fatal(err)

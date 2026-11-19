@@ -76,6 +76,7 @@ func TestNativeDLLRejectsUnrelatedProcessAndUnloads(t *testing.T) {
 	if dll == "" {
 		t.Skip("requires the locally built native test DLL")
 	}
+	dll = nativeDLLForTest(t, dll)
 	// Checking module removal alone misses runtime callbacks into unmapped code
 	// during thread/process exit. Require the complete child to exit normally.
 	if os.Getenv("WX_CHANNEL_NATIVE_LIFECYCLE_CHILD") != "1" {
