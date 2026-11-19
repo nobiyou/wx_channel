@@ -456,6 +456,8 @@ type ExportFeedCommentsResult struct {
 	ReportedCount int    `json:"reported_count"`
 	SavedPath     string `json:"saved_path"`
 	RelativePath  string `json:"relative_path"`
+	FileCount     int    `json:"file_count"`
+	Partitioned   bool   `json:"partitioned,omitempty"`
 	Title         string `json:"title"`
 	Author        string `json:"author"`
 	Source        string `json:"source"`
@@ -476,6 +478,9 @@ type feedCommentAPIData struct {
 }
 
 type commentExportFile struct {
+	Format               string                     `json:"format,omitempty"`
+	PartIndex            int                        `json:"partIndex,omitempty"`
+	RecordCount          int                        `json:"recordCount,omitempty"`
 	ObjectID             string                     `json:"objectId"`
 	ObjectNonceID        string                     `json:"objectNonceId"`
 	Title                string                     `json:"title"`
@@ -496,6 +501,7 @@ type formattedCommentEntry struct {
 	Content            string                  `json:"content"`
 	CommentID          string                  `json:"commentId"`
 	ReplyCommentID     string                  `json:"replyCommentId"`
+	RootCommentID      string                  `json:"rootCommentId,omitempty"`
 	HeadURL            string                  `json:"headUrl,omitempty"`
 	LevelTwoComment    []formattedCommentEntry `json:"levelTwoComment"`
 	Createtime         string                  `json:"createtime,omitempty"`
@@ -793,6 +799,8 @@ func (s *SearchService) exportFeedCommentsContext(ctx context.Context, req Expor
 		ReportedCount: reportedCount,
 		SavedPath:     savedPath,
 		RelativePath:  relativePath,
+		FileCount:     persistence.fileCount,
+		Partitioned:   persistence.partitioned,
 		Title:         req.Title,
 		Author:        req.Author,
 		Source:        "finderGetCommentList",
@@ -940,6 +948,16 @@ func formatCommentsForExport(comments []map[string]interface{}) []formattedComme
 }
 
 func formatCommentEntry(comment map[string]interface{}) formattedCommentEntry {
+	entry := formatCommentEntryFields(comment)
+	replyMaps := extractReplyMaps(comment["levelTwoComment"])
+	if len(replyMaps) > 0 {
+		entry.LevelTwoComment = formatCommentsForExport(replyMaps)
+	}
+	return entry
+}
+
+// Keep one field projection for legacy nested files and bounded flat parts.
+func formatCommentEntryFields(comment map[string]interface{}) formattedCommentEntry {
 	entry := formattedCommentEntry{
 		Username:           stringValue(comment["username"]),
 		Nickname:           stringValue(comment["nickname"]),
@@ -968,8 +986,7 @@ func formatCommentEntry(comment map[string]interface{}) formattedCommentEntry {
 
 	replyMaps := extractReplyMaps(comment["levelTwoComment"])
 	if len(replyMaps) > 0 {
-		entry.LevelTwoComment = formatCommentsForExport(replyMaps)
-		entry.ExpandCommentCount = len(entry.LevelTwoComment)
+		entry.ExpandCommentCount = len(replyMaps)
 	}
 
 	return entry

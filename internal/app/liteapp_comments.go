@@ -21,7 +21,7 @@ func (app *App) exportLiteAppComments(ctx context.Context, request liteapp.PageD
 	if err != nil {
 		return err
 	}
-	utils.Info("💬 评论已保存：%s（一级 %d，回复 %d）", result.RelativePath, result.TopLevelCount, result.ReplyCount)
+	utils.Info("💬 评论已保存：%s（一级 %d，回复 %d，数据文件 %d 个）", result.RelativePath, result.TopLevelCount, result.ReplyCount, result.FileCount)
 	return nil
 }
 
