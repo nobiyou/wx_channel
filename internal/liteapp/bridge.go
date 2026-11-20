@@ -40,6 +40,7 @@ var commentPageSource []byte
 
 type PageDownload struct {
 	OnProgress      func(float64, int64, int64) `json:"-"`
+	OnPrepared      func(DownloadLogInfo)       `json:"-"`
 	Action          string                      `json:"action,omitempty"`
 	FileFormat      string                      `json:"file_format,omitempty"`
 	RequestID       string                      `json:"request_id"`

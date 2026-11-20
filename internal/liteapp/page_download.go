@@ -76,7 +76,7 @@ func (d *pageDownloads) accept(request PageDownload) {
 		go func() {
 			defer d.wg.Done()
 			defer cancel()
-			request.OnProgress = d.progressCallback(ctx, request)
+			request.OnProgress, request.OnPrepared = d.progressCallback(ctx, request)
 			state := "completed"
 			if d.download(ctx, request) != nil {
 				state = "failed"

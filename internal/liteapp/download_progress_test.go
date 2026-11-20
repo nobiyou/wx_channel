@@ -90,6 +90,15 @@ func TestNativeDownloadProgressAppearsInTerminalAndConfiguredLog(t *testing.T) {
 	}
 	defer utils.GetLogger().Close()
 	d := newPageDownloads(context.Background(), func(_ context.Context, r PageDownload) error {
+		if r.OnPrepared == nil {
+			t.Error("prepared video metadata callback is missing")
+			return nil
+		}
+		format := "xWT111"
+		if r.Action == "cover" {
+			format = "jpg"
+		}
+		r.OnPrepared(DownloadLogInfo{Title: r.Action + "进度标题\n伪造行", Format: format})
 		if r.Action == "cover" {
 			r.OnProgress(0, 1048576, -1)
 		} else {
@@ -110,8 +119,11 @@ func TestNativeDownloadProgressAppearsInTerminalAndConfiguredLog(t *testing.T) {
 		t.Fatal(err)
 	}
 	log := string(raw)
-	if strings.Count(log, "[页面下载] 进度") != 3 || strings.Contains(log, "private-key") {
+	if strings.Count(log, "[页面下载] 进度") != 3 || strings.Contains(log, "private-key") || strings.Contains(log, "进度标题\n伪造行") {
 		t.Fatalf("progress spam or sensitive data in configured log: %s", log)
+	}
+	if strings.Count(log, "video进度标题") != 2 || strings.Count(log, "cover进度标题") != 1 || strings.Count(log, "xWT111") != 2 || strings.Count(log, "jpg") != 1 {
+		t.Fatal("progress lost prepared title/format", log)
 	}
 }
 
@@ -138,8 +150,8 @@ func TestPageDownloadProgressStaysWithActiveRequestAndStopsAtCompletion(t *testi
 	if len(progress) != 2 {
 		t.Fatal("late progress overwrote a terminal receipt")
 	}
-	raw, err := json.Marshal(PageDownload{OnProgress: retained})
-	if err != nil || strings.Contains(string(raw), "OnProgress") {
+	raw, err := json.Marshal(PageDownload{OnProgress: retained, OnPrepared: func(DownloadLogInfo) {}})
+	if err != nil || strings.Contains(string(raw), "OnProgress") || strings.Contains(string(raw), "OnPrepared") {
 		t.Fatal("in-process callback entered page data", err)
 	}
 }

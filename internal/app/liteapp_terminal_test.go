@@ -23,7 +23,7 @@ func TestLiteAppDownloadTerminalPreservesResultsAndHidesPayloads(t *testing.T) {
 		if err != nil {
 			t.Fatalf("download terminal failed: %v\n%s", err, output)
 		}
-		for _, phrase := range []string{"页面下载", "视频", "封面", "完成", "失败", "已取消"} {
+		for _, phrase := range []string{"页面下载", "视频", "封面", "完成", "失败", "已取消", "下载标题", "xWT111"} {
 			if !strings.Contains(string(output), phrase) {
 				t.Fatalf("terminal missing %q: %s", phrase, output)
 			}
@@ -39,7 +39,7 @@ func TestLiteAppDownloadTerminalPreservesResultsAndHidesPayloads(t *testing.T) {
 		action string
 		err    error
 	}{{"video", nil}, {"cover", nil}, {"video", errors.New("private-token")}, {"cover", context.Canceled}} {
-		err := runLiteAppDownload(liteapp.PageDownload{Action: spec.action, RecordID: "123", FileFormat: "mp4\n伪造行", Raw: "private-token", SourceURL: "private-token"}, func() error { return spec.err })
+		err := runLiteAppDownload(liteapp.PageDownload{Action: spec.action, RecordID: "123", FileFormat: "mp4\n伪造行", Raw: "private-token", SourceURL: "private-token"}, liteapp.DownloadLogInfo{Title: "下载标题\n伪造行", Format: "xWT111"}, func() error { return spec.err })
 		if err != spec.err {
 			t.Fatal("logging changed the download result")
 		}
@@ -53,6 +53,9 @@ func TestLiteAppDownloadTerminalPreservesResultsAndHidesPayloads(t *testing.T) {
 		if strings.Count(log, phrase) != count {
 			t.Fatalf("unexpected %q count: %s", phrase, log)
 		}
+	}
+	if strings.Count(log, "下载标题") != 8 || strings.Count(log, "xWT111") != 8 {
+		t.Fatal("start and final outcomes must use the prepared title/format", log)
 	}
 	if strings.Contains(log, "private-token") || strings.Contains(log, "mp4\n伪造行") {
 		t.Fatal("sensitive payload or control characters leaked")

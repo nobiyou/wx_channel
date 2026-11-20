@@ -19,8 +19,16 @@ func TestNativeActivityUsesConfiguredLogAndDistinguishesCaptureFromBrowsing(t *t
 		command := exec.Command(os.Args[0], "-test.run=^TestNativeActivityUsesConfiguredLogAndDistinguishesCaptureFromBrowsing$", "-test.v")
 		command.Dir = t.TempDir()
 		command.Env = append(os.Environ(), "WX_CHANNEL_NATIVE_ACTIVITY_LOG_TEST=child")
-		if output, err := command.CombinedOutput(); err != nil {
+		output, err := command.CombinedOutput()
+		if err != nil {
 			t.Fatalf("configured log round trip failed: %v\n%s", err, output)
+		}
+		terminal := string(output)
+		if strings.Count(terminal, "[视频浏览][LiteApp]") != 5 || !strings.Contains(terminal, "当前视频") || !strings.Contains(terminal, "当前作者") {
+			t.Fatalf("current video changes missing from terminal or repeated by polling: %s", terminal)
+		}
+		if strings.Contains(terminal, "[视频采集][LiteApp]") || strings.Contains(terminal, "[页面访问][LiteApp]") || strings.Contains(terminal, "private-nonce") {
+			t.Fatalf("preloads, navigation or sensitive data leaked into terminal: %s", terminal)
 		}
 		return
 	}

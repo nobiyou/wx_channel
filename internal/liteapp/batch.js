@@ -1,7 +1,7 @@
 // The embedded placeholder is replaced with the original batch component.
 (function (root) {
   'use strict';
-  const version = 3;
+  const version = 4;
   if (root.__wxChannelLiteAppBatch?.version === version) return;
   root.__wxChannelLiteAppBatch?.dispose();
   const window = root, document = root.document, location = root.location, navigator = root.navigator;
@@ -38,7 +38,7 @@
     try {
       for (const job of jobs) {
         if (summary.cancelled) break;
-        const state = await operation.download(job, force);
+        const state = await operation.download(job, force, { action: 'video', file_format: describe(JSON.stringify(job)).primaryFormat });
         if (state === 'cancelled') summary.cancelled = true;
         else if (state === 'completed') summary.done++;
         else summary.failed++;

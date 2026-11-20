@@ -91,6 +91,20 @@ const row = (env, id) => env.elements.get('batch-list')?.children.find(item => i
 const start = env => click(env.elements.get('batch-download-btn'));
 const choosePrimary = env => click(env.elements.get('wx-download-menu').querySelector('.download-option'));
 
+test('batch downloads pass the same explicit default format as the home menu', () => {
+  for (const original of [false, true]) {
+    const env = environment(); env.window.location.pathname = env.window.location.pathname.replace('/home', '/profile');
+    const card = env.card('123'), media = card.props.feed.objectDesc.media[0];
+    media.spec = [{fileFormat:'xWT98',bitRate:100,width:720,height:1280}, {fileFormat:'xWT111',bitRate:200,width:1080,height:1920}];
+    if (original) media.fullUrl = 'https://video.example/original';
+    env.api.tick([]); click(env.elements.get('wx-liteapp-download')); click(row(env, '123')); start(env);
+    const request = env.api.tick([]).events[0];
+    assert.equal(request.file_format, original ? 'original' : 'xWT111');
+    assert.equal(request.action, 'video');
+    env.api.tick([{request_id:request.request_id,state:'completed'}]);
+  }
+});
+
 test('home and detail show correlated transfer progress until the file is actually completed', () => {
   for (const route of ['home', 'feed']) {
     const env = environment(); env.window.location.pathname = env.window.location.pathname.replace('/home', '/' + route);

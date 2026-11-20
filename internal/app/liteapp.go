@@ -38,12 +38,20 @@ func (app *App) startNativeCapture(parent context.Context) func() {
 			if request.Action == "comments" {
 				return app.exportLiteAppComments(ctx, request)
 			}
-			return runLiteAppDownload(request, func() error {
+			record, err := store.PrepareDownload(request, time.Now())
+			if err != nil {
+				utils.Warn("[页面下载] 失败 | ID=%q | 页面视频数据不可用", request.RecordID)
+				return err
+			}
+			info := liteapp.DownloadLogInfo{Title: record.Title, Format: record.FileFormat}
+			if request.Action == "cover" {
+				info.Format = "jpg"
+			}
+			if request.OnPrepared != nil {
+				request.OnPrepared(info)
+			}
+			return runLiteAppDownload(request, info, func() error {
 				downloader := mcpserver.NewLocalVideoDownloader(mcpserver.VideoDownloaderDependencies{Config: app.Cfg, DownloadsDir: downloadsDir, Engine: app.GopeedService, OnProgress: request.OnProgress})
-				record, err := store.PrepareDownload(request, time.Now())
-				if err != nil {
-					return err
-				}
 				if request.Action == "cover" {
 					return downloader.DownloadCover(ctx, *record, request.ForceRedownload)
 				}
@@ -62,7 +70,7 @@ func (app *App) startNativeCapture(parent context.Context) func() {
 			utils.Warn("LiteApp 采集停止: %v", err)
 		}
 	}()
-	utils.Info("LiteApp 原生采集已启动；连接和 API 状态变化显示在终端，浏览明细写入日志文件")
+	utils.Info("LiteApp 原生采集已启动；连接、API 状态和当前视频显示在终端，采集明细写入日志文件")
 	return func() { removeSearch(); cancel(); <-done }
 }
 

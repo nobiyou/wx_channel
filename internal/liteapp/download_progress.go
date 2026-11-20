@@ -2,11 +2,30 @@ package liteapp
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"time"
 
 	"wx_channel/internal/utils"
 )
+
+// Supplied by the app after validating the page selection and resolving its
+// format. It stays local to one operation and never enters a page receipt.
+type DownloadLogInfo struct {
+	Title  string
+	Format string
+}
+
+func (info DownloadLogInfo) String() string {
+	title, format := info.Title, info.Format
+	if title == "" {
+		title = "无标题"
+	}
+	if format == "" {
+		format = "默认源"
+	}
+	return fmt.Sprintf("标题=%q | 格式=%q", activityLogText(title, 180), activityLogText(format, 64))
+}
 
 // DownloadProgress carries display-only numbers through the existing private
 // receipt channel. 100% means bytes received; completion still owns file saving.
@@ -58,9 +77,15 @@ func (t *downloadProgressTracker) shouldLog(progress DownloadProgress, now time.
 	return false
 }
 
-func (d *pageDownloads) progressCallback(ctx context.Context, request PageDownload) func(float64, int64, int64) {
+func (d *pageDownloads) progressCallback(ctx context.Context, request PageDownload) (func(float64, int64, int64), func(DownloadLogInfo)) {
 	tracker := downloadProgressTracker{sampleAt: time.Now()}
-	return func(_ float64, downloaded, total int64) {
+	var info DownloadLogInfo
+	onPrepared := func(prepared DownloadLogInfo) {
+		d.mu.Lock()
+		info = prepared
+		d.mu.Unlock()
+	}
+	onProgress := func(_ float64, downloaded, total int64) {
 		d.mu.Lock()
 		if ctx.Err() != nil || d.seen[request.RequestID] != "accepted" {
 			d.mu.Unlock()
@@ -76,6 +101,7 @@ func (d *pageDownloads) progressCallback(ctx context.Context, request PageDownlo
 			d.progress(request.RequestID, progress)
 		}
 		log := tracker.shouldLog(progress, now)
+		label := info.String()
 		d.mu.Unlock()
 		if log {
 			kind := "视频"
@@ -84,12 +110,13 @@ func (d *pageDownloads) progressCallback(ctx context.Context, request PageDownlo
 			}
 			const mb = 1024 * 1024
 			if progress.Total > 0 {
-				utils.Info("[页面下载] 进度 | %s | ID=%q | %.1f%% | %.2f/%.2f MB | %.2f MB/s",
-					kind, request.RecordID, progress.Percentage, float64(progress.Downloaded)/mb, float64(progress.Total)/mb, progress.Speed/mb)
+				utils.Info("[页面下载] 进度 | %s | %s | ID=%q | %.1f%% | %.2f/%.2f MB | %.2f MB/s",
+					kind, label, request.RecordID, progress.Percentage, float64(progress.Downloaded)/mb, float64(progress.Total)/mb, progress.Speed/mb)
 			} else {
-				utils.Info("[页面下载] 进度 | %s | ID=%q | 已下载 %.2f MB | 总大小未知 | %.2f MB/s",
-					kind, request.RecordID, float64(progress.Downloaded)/mb, progress.Speed/mb)
+				utils.Info("[页面下载] 进度 | %s | %s | ID=%q | 已下载 %.2f MB | 总大小未知 | %.2f MB/s",
+					kind, label, request.RecordID, float64(progress.Downloaded)/mb, progress.Speed/mb)
 			}
 		}
 	}
+	return onProgress, onPrepared
 }

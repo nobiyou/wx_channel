@@ -35,8 +35,8 @@ func logPageActivity(value pageActivity) {
 		utils.LogFileInfo("[页面访问][LiteApp] 页面=%s", value.SourceURL)
 		return
 	}
-	utils.LogFileInfo("[视频浏览][LiteApp] ID=%s | 标题=%q | 作者=%q | 页面=%s",
-		value.RecordID, activityLogText(value.Title, 300), activityLogText(value.Author, 120), value.SourceURL)
+	utils.Info("[视频浏览][LiteApp] 当前视频 | 标题=%q | 作者=%q | ID=%s | 页面=%s",
+		activityLogText(value.Title, 300), activityLogText(value.Author, 120), value.RecordID, value.SourceURL)
 }
 
 func logCapturedVideo(record *database.BrowseRecord) {
