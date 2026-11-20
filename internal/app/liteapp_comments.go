@@ -8,7 +8,6 @@ import (
 
 	"wx_channel/internal/api"
 	"wx_channel/internal/liteapp"
-	"wx_channel/internal/utils"
 	"wx_channel/internal/websocket"
 )
 
@@ -17,12 +16,8 @@ func (app *App) exportLiteAppComments(ctx context.Context, request liteapp.PageD
 	if err != nil {
 		return err
 	}
-	result, err := app.APIRouter.ExportFeedComments(ctx, api.ExportFeedCommentsRequest{ObjectID: target.ObjectID, NonceID: target.NonceID, Title: target.Title, Author: target.Author})
-	if err != nil {
-		return err
-	}
-	utils.Info("💬 评论已保存：%s（一级 %d，回复 %d，数据文件 %d 个）", result.RelativePath, result.TopLevelCount, result.ReplyCount, result.FileCount)
-	return nil
+	_, err = app.APIRouter.ExportFeedComments(ctx, api.ExportFeedCommentsRequest{ObjectID: target.ObjectID, NonceID: target.NonceID, Title: target.Title, Author: target.Author})
+	return err
 }
 
 func liteAppCommentListRequest(body interface{}) (liteapp.CommentListRequest, error) {

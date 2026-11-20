@@ -731,7 +731,20 @@ func (s *SearchService) exportFeedComments(req ExportFeedCommentsRequest) (*Expo
 	return s.exportFeedCommentsContext(context.Background(), req, nil)
 }
 
-func (s *SearchService) exportFeedCommentsContext(ctx context.Context, req ExportFeedCommentsRequest, onProgress func(CommentExportProgress)) (*ExportFeedCommentsResult, error) {
+func (s *SearchService) exportFeedCommentsContext(ctx context.Context, req ExportFeedCommentsRequest, onProgress func(CommentExportProgress)) (result *ExportFeedCommentsResult, err error) {
+	utils.Info("[评论导出] 开始 | ID=%q | 视频=%q", terminalLogText(req.ObjectID, 100), terminalLogText(req.Title, 160))
+	var latest CommentExportProgress
+	var throttle commentProgressThrottle
+	report := func(progress CommentExportProgress) {
+		latest = progress
+		if throttle.report(progress, time.Now()) {
+			logCommentProgress(progress)
+		}
+		if onProgress != nil {
+			onProgress(progress)
+		}
+	}
+	defer func() { logCommentExportResult(req, latest, result, err) }()
 	downloadsDir, err := s.resolveDownloadsDir()
 	if err != nil {
 		return nil, err
@@ -742,56 +755,51 @@ func (s *SearchService) exportFeedCommentsContext(ctx context.Context, req Expor
 		return nil, err
 	}
 
-	topLevelComments, reportedCount, err := s.fetchCommentPagesContext(ctx, req.ObjectID, req.NonceID, "")
+	topLevelComments, reportedCount, err := s.fetchCommentPagesWithProgress(ctx, req.ObjectID, req.NonceID, "", func(count, reported int) {
+		report(CommentExportProgress{Stage: "top_level_comments", TopLevelCount: count, ReportedCount: reported})
+	})
 	if err != nil {
 		return nil, err
-	}
-	if onProgress != nil {
-		onProgress(CommentExportProgress{
-			Stage:         "top_level_comments",
-			TopLevelCount: len(topLevelComments),
-			ReportedCount: reportedCount,
-		})
 	}
 	if err := persistence.SaveCheckpoint(req, topLevelComments, reportedCount, 0, "finderGetCommentList.partial"); err != nil {
 		return nil, err
 	}
 
 	replyCount := 0
+	completedReplies, totalReplies := 0, countReplyTargets(topLevelComments)
+	replyProgress := func(count int) {
+		report(CommentExportProgress{
+			Stage: "replies", TopLevelCount: len(topLevelComments), ReplyCount: count,
+			ReportedCount: reportedCount, CompletedReplies: completedReplies, TotalReplies: totalReplies,
+		})
+	}
 	for _, comment := range topLevelComments {
 		commentID := stringValue(comment["commentId"])
 		if commentID == "" || !commentHasReplies(comment) {
 			continue
 		}
 
-		replies, _, err := s.fetchCommentPagesContext(ctx, req.ObjectID, "", commentID)
+		replies, _, err := s.fetchCommentPagesWithProgress(ctx, req.ObjectID, "", commentID, func(count, _ int) { replyProgress(replyCount + count) })
 		if err != nil {
 			return nil, err
 		}
 		comment["levelTwoComment"] = replies
 		replyCount += len(replies)
-		if onProgress != nil {
-			onProgress(CommentExportProgress{
-				Stage:            "replies",
-				TopLevelCount:    len(topLevelComments),
-				ReplyCount:       replyCount,
-				ReportedCount:    reportedCount,
-				CompletedReplies: replyCount,
-				TotalReplies:     countReplyTargets(topLevelComments),
-			})
-		}
+		completedReplies++
+		replyProgress(replyCount)
 
 		if err := persistence.SaveCheckpoint(req, topLevelComments, reportedCount, replyCount, "finderGetCommentList.partial"); err != nil {
 			return nil, err
 		}
 	}
 
+	report(CommentExportProgress{Stage: "saving", TopLevelCount: len(topLevelComments), ReplyCount: replyCount, ReportedCount: reportedCount, CompletedReplies: completedReplies, TotalReplies: totalReplies})
 	savedPath, relativePath, err := persistence.Finalize(req, topLevelComments, reportedCount, replyCount, "finderGetCommentList")
 	if err != nil {
 		return nil, err
 	}
 
-	result := &ExportFeedCommentsResult{
+	result = &ExportFeedCommentsResult{
 		ObjectID:      req.ObjectID,
 		TopLevelCount: len(topLevelComments),
 		ReplyCount:    replyCount,
@@ -806,7 +814,6 @@ func (s *SearchService) exportFeedCommentsContext(ctx context.Context, req Expor
 		Source:        "finderGetCommentList",
 	}
 
-	utils.LogComment(req.ObjectID, req.Title, result.TotalCount, true)
 	return result, nil
 }
 
@@ -815,6 +822,10 @@ func (s *SearchService) fetchCommentPages(objectID, nonceID, commentID string) (
 }
 
 func (s *SearchService) fetchCommentPagesContext(ctx context.Context, objectID, nonceID, commentID string) ([]map[string]interface{}, int, error) {
+	return s.fetchCommentPagesWithProgress(ctx, objectID, nonceID, commentID, nil)
+}
+
+func (s *SearchService) fetchCommentPagesWithProgress(ctx context.Context, objectID, nonceID, commentID string, onPage func(count, reported int)) ([]map[string]interface{}, int, error) {
 	items := make([]map[string]interface{}, 0, 32)
 	seen := make(map[string]struct{})
 	nextMarker := ""
@@ -875,6 +886,9 @@ func (s *SearchService) fetchCommentPagesContext(ctx context.Context, objectID, 
 			pageNewCount++
 		}
 
+		if onPage != nil {
+			onPage(len(items), reportedCount)
+		}
 		if resp.Data.LastBuffer == "" || pageNewCount == 0 {
 			break
 		}

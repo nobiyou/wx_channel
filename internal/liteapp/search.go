@@ -115,7 +115,9 @@ func (s *searchCalls) complete(id, raw, failure string) {
 	pending.result <- result
 }
 
-func (b *Bridge) Search(ctx context.Context, request SearchRequest, timeout time.Duration) (json.RawMessage, error) {
+func (b *Bridge) Search(ctx context.Context, request SearchRequest, timeout time.Duration) (raw json.RawMessage, err error) {
+	started := time.Now()
+	defer func() { searchResultNotice(request, raw, err, time.Since(started)).write() }()
 	command := searchCommand{SearchRequest: request}
 	if !command.validRequest() {
 		return nil, errors.New("invalid LiteApp search request")

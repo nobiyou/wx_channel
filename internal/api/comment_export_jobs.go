@@ -7,8 +7,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"wx_channel/internal/utils"
 )
 
 const (
@@ -185,8 +183,6 @@ func (m *CommentExportJobManager) run(job *commentExportJob) {
 	if err != nil {
 		message := normalizePageContextAPIError(err).Error()
 		job.setFailed(message)
-		status := job.snapshot()
-		utils.LogComment(status.JobID, job.request.Title, status.Progress.TopLevelCount+status.Progress.ReplyCount, false)
 		return
 	}
 	job.setSuccess(result)

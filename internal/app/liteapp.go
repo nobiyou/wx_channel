@@ -39,15 +39,17 @@ func (app *App) startNativeCapture(parent context.Context) func() {
 			if request.Action == "comments" {
 				return app.exportLiteAppComments(ctx, request)
 			}
-			record, err := store.PrepareDownload(request, time.Now())
-			if err != nil {
+			return runLiteAppDownload(request, func() error {
+				record, err := store.PrepareDownload(request, time.Now())
+				if err != nil {
+					return err
+				}
+				if request.Action == "cover" {
+					return downloader.DownloadCover(ctx, *record, request.ForceRedownload)
+				}
+				_, err = downloader.DownloadCaptured(ctx, *record, request.ForceRedownload)
 				return err
-			}
-			if request.Action == "cover" {
-				return downloader.DownloadCover(ctx, *record, request.ForceRedownload)
-			}
-			_, err = downloader.DownloadCaptured(ctx, *record, request.ForceRedownload)
-			return err
+			})
 		})
 	} else {
 		utils.Warn("LiteApp 页面下载按钮未启用：下载目录不可用")
@@ -60,7 +62,7 @@ func (app *App) startNativeCapture(parent context.Context) func() {
 			utils.Warn("LiteApp 采集停止: %v", err)
 		}
 	}()
-	utils.Info("LiteApp 采集和页面下载已启用；页面按钮按点击时的活动视频下载，浏览列表可能包含预加载内容")
+	utils.Info("LiteApp 原生采集已启动；连接和 API 状态变化显示在终端，浏览明细写入日志文件")
 	return func() { removeSearch(); cancel(); <-done }
 }
 

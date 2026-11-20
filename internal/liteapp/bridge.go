@@ -72,13 +72,18 @@ type Status struct {
 }
 
 type Bridge struct {
-	options     Options
-	accept      func(string, time.Time) (int, error)
-	mu          sync.RWMutex
-	status      Status
-	download    func(context.Context, PageDownload) error
-	pageRequest func(PageDownload)
-	search      *searchCalls
+	options  Options
+	accept   func(string, time.Time) (int, error)
+	mu       sync.RWMutex
+	status   Status
+	pageSeen time.Time
+
+	statusLogMu      sync.Mutex
+	statusLog        statusReporter
+	statusMonitoring bool
+	download         func(context.Context, PageDownload) error
+	pageRequest      func(PageDownload)
+	search           *searchCalls
 }
 
 // SetPageDownloader enables page controls only when the app owns a downloader.
@@ -98,6 +103,9 @@ func New(options Options, accept func(string, time.Time) (int, error)) *Bridge {
 func (b *Bridge) Snapshot() Status {
 	b.mu.RLock()
 	status := b.status
+	if !b.pageSeen.IsZero() && time.Since(b.pageSeen) >= 10*time.Second {
+		status.PageButtons = 0
+	}
 	b.mu.RUnlock()
 	status.SearchReady, status.SearchPages = b.search.available(false)
 	status.CommentsReady, status.CommentPages = b.search.available(true)
@@ -105,11 +113,12 @@ func (b *Bridge) Snapshot() Status {
 }
 func (b *Bridge) state(state string) {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	b.status.State = state
 	if state != "ready" {
 		b.status.PageButtons = 0
 	}
+	b.mu.Unlock()
+	b.reportStatus()
 }
 
 // Run owns the native DLL session and any extracted payload until shutdown.
@@ -117,6 +126,8 @@ func (b *Bridge) Run(ctx context.Context) (result error) {
 	if b.options.DLL == "" {
 		return nil
 	}
+	stopStatus := b.startStatusMonitor()
+	defer stopStatus()
 	if runtime.GOOS != "windows" {
 		b.state("unsupported_platform")
 		return errors.New("LiteApp capture requires Windows x64")
@@ -316,6 +327,7 @@ func (b *Bridge) consumeEvent(raw []byte) error {
 	case "health":
 		b.status.ReadFailures = event.ReadFailures
 	case "page_health":
+		b.pageSeen = time.Now()
 		b.status.PageButtons = event.Mounted
 		b.status.PageCandidates = event.Candidates
 		b.status.PageExecutions = event.Executions
@@ -325,5 +337,6 @@ func (b *Bridge) consumeEvent(raw []byte) error {
 		return errors.New("unknown LiteApp helper event")
 	}
 	b.mu.Unlock()
+	b.reportStatus()
 	return nil
 }
