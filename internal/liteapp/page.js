@@ -1,6 +1,6 @@
 (function (root) {
   'use strict';
-  const version = 10, key = '__wxChannelLiteAppPage';
+  const version = 11, key = '__wxChannelLiteAppPage';
   if (root[key]?.version === version) return;
   root[key]?.dispose();
   const document = root.document;
@@ -9,7 +9,7 @@
   const commentControl = root.__wxChannelCreateCommentControl({selection,pageKey,snapshot});
   let button, label, status, lease, buttonMode, pending = null, pendingRecord, resolveDownload, sequence = 0, events = [], feedback = '', feedbackID = '', pendingPage = '', lastPage = '';
   const instance = Date.now().toString(36) + Math.random().toString(36).slice(2, 12);
-  let menu, menuFeed = '', menuPage = '', pendingAction = '';
+  let menu, menuFeed = '', menuPage = '', pendingAction = '', pendingProgress = null;
   function supported() {
     const route = root.__wxChannelLiteAppRoute?.resolve(root.location);
     return !!route && ['home', 'feed', 'profile', 's', 'account/like'].includes(route.page) &&
@@ -126,6 +126,7 @@
     if (raw.length > 65536) { feedback = '数据过大，请在助手下载'; refresh(); return Promise.resolve('failed'); }
     pending = instance + '-' + (++sequence);
     pendingRecord = feed.id;
+    pendingProgress = null;
     pendingAction = options.action || 'video';
     const completion = new Promise(resolve => { resolveDownload = resolve; });
     events.push({ request_id: pending, record_id: feed.id, raw, source_url: root.__wxChannelLiteAppRoute.resolve(root.location).url, force_redownload: force, ...options }); refresh();
@@ -179,7 +180,11 @@
     if (feed || !cards.length) hidePanel();
     else batch.sync(cards, pageKey());
     button.disabled = (!!pending && !batch.downloading) || (!feed && !cards.length);
-    const message = pending ? pendingAction === 'cover' ? '封面下载中…' : '下载中…' : feed && feedbackID === feed.id ? feedback : '';
+    let message = pending ? pendingAction === 'cover' ? '封面下载中…' : '下载中…' : feed && feedbackID === feed.id ? feedback : '';
+    if (pending && pendingProgress && pendingPage === pageKey() && feed?.id === pendingRecord) {
+      message = (pendingAction === 'cover' ? '封面下载中 ' : '下载中 ') + ui.progressText(pendingProgress);
+      if (pendingProgress.total > 0 && pendingProgress.percentage >= 100) message += '，处理中…';
+    }
     label.textContent = message || (cards.length ? '批量下载（' + cards.length + '）' : feed ? '下载当前视频' : '等待视频就绪');
     status.textContent = message;
     placeButton(!feed && (cards.length > 0 || /\/(profile|account\/like)$/.test(root.location.pathname)));
@@ -191,7 +196,7 @@
   }
   function dispose() {
     commentControl.dispose();
-    root.clearTimeout(lease); hideMenu(); hidePanel(); button?.remove(); button = null; buttonMode = undefined; events = []; pending = null;
+    root.clearTimeout(lease); hideMenu(); hidePanel(); button?.remove(); button = null; buttonMode = undefined; events = []; pending = null; pendingProgress = null;
     resolveDownload?.('cancelled'); resolveDownload = null;
     if (root[key] === api) delete root[key];
   }
@@ -216,11 +221,18 @@
     const acknowledged = [];
     for (const ack of acknowledgements || []) {
       if (!pending || ack.request_id !== pending) continue;
+      if (ack.state === 'progress' && ui.progressText(ack.progress)) {
+        if (!events[0]?.cancel) events = [];
+        acknowledged.push(ack.request_id);
+        pendingProgress = ack.progress;
+        if (pendingPage === pageKey()) batch.progress(ack.progress);
+      }
       if (ack.state === 'accepted') { if (!events[0]?.cancel) events = []; acknowledged.push(ack.request_id); }
       if (ack.state === 'completed' || ack.state === 'failed' || ack.state === 'busy' || ack.state === 'cancelled') {
         acknowledged.push(ack.request_id);
         events = [];
         pending = null;
+        pendingProgress = null;
         feedback = pageKey() === pendingPage ? ack.state === 'completed' ? pendingAction === 'cover' ? '✓ 封面已下载' : '✓ 已下载' : ack.state === 'cancelled' ? '已取消' : ack.state === 'busy' ? '助手忙，请重试' : '下载失败，点击重试' : '';
         const complete = resolveDownload; resolveDownload = null; complete?.(ack.state);
       }

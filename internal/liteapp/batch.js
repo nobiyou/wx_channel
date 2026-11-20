@@ -1,7 +1,7 @@
 // The embedded placeholder is replaced with the original batch component.
 (function (root) {
   'use strict';
-  const version = 2;
+  const version = 3;
   if (root.__wxChannelLiteAppBatch?.version === version) return;
   root.__wxChannelLiteAppBatch?.dispose();
   const window = root, document = root.document, location = root.location, navigator = root.navigator;
@@ -106,5 +106,6 @@
     document.removeEventListener('wx_download_progress', __handle_download_progress__);
   }
   root.__wxChannelLiteAppBatch = { version, show, sync, hide, dispose, describe,
+    progress(detail) { __handle_download_progress__({ detail }); },
     get visible() { return manager.isVisible; }, get downloading() { return manager.isDownloading; } };
 })(globalThis);

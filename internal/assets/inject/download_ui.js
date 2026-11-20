@@ -81,6 +81,15 @@ function positionHome(button, root) {
     return { close, get visible() { return !closed; } };
   }
 
+  function progressText(data) {
+    if (!data || !Number.isFinite(data.downloaded) || data.downloaded < 0 || !Number.isFinite(data.total) || data.total < 0) return '';
+    const mb = value => (value / (1024 * 1024)).toFixed(1);
+    const percentage = Number.isFinite(data.percentage) ? Math.max(0, Math.min(100, data.percentage)) : data.total > 0 ? Math.min(100, data.downloaded / data.total * 100) : 0;
+    let text = data.total > 0 ? percentage.toFixed(1) + '% ' + mb(data.downloaded) + '/' + mb(data.total) + ' MB' : mb(data.downloaded) + ' MB';
+    if (Number.isFinite(data.speed) && data.speed > 0) text += ' ' + mb(data.speed) + ' MB/s';
+    return text;
+  }
+
   root.__wxDownloadUI = Object.freeze({
     homeIconStyle: "position:fixed;z-index:99997;display:flex;align-items:center;justify-content:center;width:20px;height:20px;color:rgba(255,255,255,0.5);cursor:pointer;transition:color 0.2s, opacity 0.2s, transform 0.2s;user-select:none",
     toolbarIconStyle: "display:flex;align-items:center;justify-content:center;color:rgba(255,255,255,0.5);transition:color 0.2s ease, opacity 0.2s ease;margin-right:16px",
@@ -88,6 +97,7 @@ function positionHome(button, root) {
     listStyle: "position:fixed;top:60px;right:20px;background:#2b2b2b;color:#e5e5e5;padding:0;border-radius:8px;z-index:99999;font-family:-apple-system,BlinkMacSystemFont,\"Segoe UI\",Roboto,\"Helvetica Neue\",Arial,sans-serif;font-size:14px;width:450px;max-width:calc(100vw - 40px);max-height:80vh;box-shadow:0 8px 24px rgba(0,0,0,0.5);overflow:hidden;",
     rowStyle: "display:flex;align-items:flex-start;padding:8px;background:rgba(255,255,255,0.05);border-radius:6px;cursor:pointer;transition:background 0.2s;gap:10px;",
     positionHome,
+    progressText,
     showOptions,
     icon(size, classes) { return svg.replace(/width="20" height="20"/, 'width="' + size + '" height="' + size + '"').replace('h-full w-full wx-home-download-icon', classes || ''); }
   });

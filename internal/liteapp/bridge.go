@@ -39,14 +39,15 @@ var searchPageSource []byte
 var commentPageSource []byte
 
 type PageDownload struct {
-	Action          string `json:"action,omitempty"`
-	FileFormat      string `json:"file_format,omitempty"`
-	RequestID       string `json:"request_id"`
-	RecordID        string `json:"record_id"`
-	Raw             string `json:"raw"`
-	ForceRedownload bool   `json:"force_redownload,omitempty"`
-	Cancel          bool   `json:"cancel,omitempty"`
-	SourceURL       string `json:"source_url,omitempty"`
+	OnProgress      func(float64, int64, int64) `json:"-"`
+	Action          string                      `json:"action,omitempty"`
+	FileFormat      string                      `json:"file_format,omitempty"`
+	RequestID       string                      `json:"request_id"`
+	RecordID        string                      `json:"record_id"`
+	Raw             string                      `json:"raw"`
+	ForceRedownload bool                        `json:"force_redownload,omitempty"`
+	Cancel          bool                        `json:"cancel,omitempty"`
+	SourceURL       string                      `json:"source_url,omitempty"`
 }
 
 type Options struct {
@@ -179,15 +180,21 @@ func (b *Bridge) Run(ctx context.Context) (result error) {
 	b.search.start(send)
 	defer b.search.stop()
 	deliveryErrors := make(chan error, 1)
-	downloads := newPageDownloads(runCtx, b.download, func(id, state string) {
-		if err := send(map[string]string{"request_id": id, "state": state}); err != nil && runCtx.Err() == nil {
+	deliver := func(value any) {
+		if err := send(value); err != nil && runCtx.Err() == nil {
 			select {
 			case deliveryErrors <- err:
 			default:
 			}
 			cancel()
 		}
+	}
+	downloads := newPageDownloads(runCtx, b.download, func(id, state string) {
+		deliver(nativeAck{RequestID: id, State: state})
 	})
+	downloads.progress = func(id string, progress DownloadProgress) {
+		deliver(nativeAck{RequestID: id, State: "progress", Progress: &progress})
+	}
 	comments := newPageDownloads(runCtx, b.download, downloads.reply)
 	comments.timeout = 30 * time.Minute
 	b.pageRequest = func(request PageDownload) {

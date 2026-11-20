@@ -91,6 +91,63 @@ const row = (env, id) => env.elements.get('batch-list')?.children.find(item => i
 const start = env => click(env.elements.get('batch-download-btn'));
 const choosePrimary = env => click(env.elements.get('wx-download-menu').querySelector('.download-option'));
 
+test('home and detail show correlated transfer progress until the file is actually completed', () => {
+  for (const route of ['home', 'feed']) {
+    const env = environment(); env.window.location.pathname = env.window.location.pathname.replace('/home', '/' + route);
+    env.feed('123', true); env.api.tick([]); click(env.elements.get('wx-liteapp-download')); choosePrimary(env);
+    const request = env.api.tick([]).events[0], button = env.elements.get('wx-liteapp-download');
+    env.api.tick([{ request_id: 'other', state: 'progress', progress: { percentage: 90, downloaded: 9, total: 10, speed: 1 } }]);
+    assert.doesNotMatch(button.textContent, /90/);
+    let result = env.api.tick([{ request_id: request.request_id, state: 'progress', progress: { percentage: 50, downloaded: 1048576, total: 2097152, speed: 524288 } }]);
+    assert.match(button.textContent, /50\.0%.*1\.0\/2\.0 MB/);
+    assert.equal(result.events.length, 0, 'progress acknowledges admission and must stop resending the click');
+    assert.equal(button.disabled, true);
+    env.api.tick([{ request_id: request.request_id, state: 'progress', progress: { percentage: 100, downloaded: 2097152, total: 2097152, speed: 524288 } }]);
+    assert.match(button.textContent, /处理中/); assert.doesNotMatch(button.textContent, /已下载/);
+    env.api.tick([{ request_id: request.request_id, state: 'completed' }]);
+    assert.match(button.textContent, /已下载/); assert.equal(button.disabled, false);
+    env.api.tick([{ request_id: request.request_id, state: 'progress', progress: { percentage: 60, downloaded: 6, total: 10, speed: 1 } }]);
+    assert.doesNotMatch(button.textContent, /60\.0%/);
+  }
+});
+
+test('native batch reuses the legacy progress bar and size text including unknown content length', async () => {
+  const env = environment(); env.window.location.pathname = env.window.location.pathname.replace('/home', '/profile');
+  env.card('123'); env.api.tick([]); click(env.elements.get('wx-liteapp-download')); click(row(env, '123')); start(env);
+  const request = env.api.tick([]).events[0];
+  env.api.tick([{ request_id: request.request_id, state: 'progress', progress: { percentage: 50, downloaded: 1048576, total: 2097152, speed: 524288 } }]);
+  assert.match(env.elements.get('batch-progress-text').textContent, /0\/1.*50\.0%.*1\.0\/2\.0 MB/);
+  assert.equal(env.elements.get('batch-progress-bar').style.width, '50%');
+  env.api.tick([{ request_id: request.request_id, state: 'progress', progress: { percentage: 0, downloaded: 1048576, total: 0, speed: 524288 } }]);
+  assert.match(env.elements.get('batch-progress-text').textContent, /1\.0 MB/);
+  assert.doesNotMatch(env.elements.get('batch-progress-text').textContent, /50\.0%|100\.0%|NaN|Infinity/);
+  env.api.tick([{ request_id: request.request_id, state: 'completed' }]);
+  await Promise.resolve(); await Promise.resolve();
+  assert.match(env.elements.get('batch-progress-text').textContent, /1\/1/);
+});
+
+test('new batch items and videos never inherit another request progress', async () => {
+  const env = environment(); env.window.location.pathname = env.window.location.pathname.replace('/home', '/profile');
+  env.card('123'); env.card('456'); env.api.tick([]); click(env.elements.get('wx-liteapp-download'));
+  click(row(env, '123')); click(row(env, '456')); start(env);
+  const first = env.api.tick([]).events[0];
+  env.api.tick([{ request_id: first.request_id, state: 'completed' }]);
+  await Promise.resolve(); await Promise.resolve();
+  const next = env.api.tick([]).events[0]; assert.notEqual(next.request_id, first.request_id);
+  env.api.tick([{ request_id: first.request_id, state: 'progress', progress: { percentage: 90, downloaded: 9, total: 10, speed: 1 } }]);
+  assert.doesNotMatch(env.elements.get('batch-progress-text').textContent, /90\.0%/);
+  env.api.tick([{ request_id: next.request_id, state: 'progress', progress: { percentage: 20, downloaded: 2, total: 10, speed: 1 } }]);
+  assert.match(env.elements.get('batch-progress-text').textContent, /1\/2.*20\.0%/);
+  env.api.tick([{ request_id: next.request_id, state: 'failed' }]);
+  await Promise.resolve(); await Promise.resolve();
+  const single = environment(), before = single.feed('123', true), after = single.feed('456', false);
+  single.api.tick([]); click(single.elements.get('wx-liteapp-download')); choosePrimary(single);
+  const request = single.api.tick([]).events[0];
+  before.props.active = false; after.props.active = true;
+  single.api.tick([{ request_id: request.request_id, state: 'progress', progress: { percentage: 60, downloaded: 6, total: 10, speed: 1 } }]);
+  assert.doesNotMatch(single.elements.get('wx-liteapp-download').textContent, /60\.0%/);
+});
+
 test('activity reports only the visible unique player with bounded metadata and no media credentials', () => {
   const env = environment(), first = env.feed('18446744073709551615', true);
   const next = env.feed('18446744073709551613', false);

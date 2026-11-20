@@ -34,12 +34,12 @@ func (app *App) startNativeCapture(parent context.Context) func() {
 		})
 	}
 	if downloadsDir, err := app.Cfg.GetResolvedDownloadsDir(); err == nil {
-		downloader := mcpserver.NewLocalVideoDownloader(mcpserver.VideoDownloaderDependencies{Config: app.Cfg, DownloadsDir: downloadsDir, Engine: app.GopeedService})
 		bridge.SetPageDownloader(func(ctx context.Context, request liteapp.PageDownload) error {
 			if request.Action == "comments" {
 				return app.exportLiteAppComments(ctx, request)
 			}
 			return runLiteAppDownload(request, func() error {
+				downloader := mcpserver.NewLocalVideoDownloader(mcpserver.VideoDownloaderDependencies{Config: app.Cfg, DownloadsDir: downloadsDir, Engine: app.GopeedService, OnProgress: request.OnProgress})
 				record, err := store.PrepareDownload(request, time.Now())
 				if err != nil {
 					return err

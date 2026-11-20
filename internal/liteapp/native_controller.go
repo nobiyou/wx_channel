@@ -28,8 +28,9 @@ type nativeWireEvent struct {
 	ReadFailures int      `json:"read_failures,omitempty"`
 }
 type nativeAck struct {
-	RequestID string `json:"request_id"`
-	State     string `json:"state"`
+	RequestID string            `json:"request_id"`
+	State     string            `json:"state"`
+	Progress  *DownloadProgress `json:"progress,omitempty"`
 }
 type nativePage struct {
 	due, searchSeen     time.Time
@@ -68,7 +69,8 @@ func newNativePages(token string, buttons bool, write func(nativeCommand) error,
 func (p *nativePages) control(raw []byte, now time.Time) error {
 	var value struct {
 		searchCommand
-		State string `json:"state"`
+		State    string            `json:"state"`
+		Progress *DownloadProgress `json:"progress"`
 	}
 	if json.Unmarshal(raw, &value) != nil || value.RequestID == "" || len(value.RequestID) > 100 {
 		return errors.New("invalid native LiteApp control")
@@ -95,10 +97,19 @@ func (p *nativePages) control(raw []byte, now time.Time) error {
 			delete(p.searches, value.RequestID)
 		}
 	case "":
-		if !strings.Contains("|accepted|completed|failed|busy|cancelled|", "|"+value.State+"|") || value.State == "" || len(p.acks) >= 64 {
+		if !strings.Contains("|accepted|progress|completed|failed|busy|cancelled|", "|"+value.State+"|") || value.State == "" || (len(p.acks) >= 64 && p.acks[value.RequestID].RequestID == "") {
 			return errors.New("invalid native LiteApp download receipt")
 		}
-		p.acks[value.RequestID] = nativeAck{value.RequestID, value.State}
+		if (value.State == "progress" && (value.Progress == nil || !value.Progress.valid())) || (value.State != "progress" && value.Progress != nil) {
+			return errors.New("invalid native LiteApp download progress")
+		}
+		previous := p.acks[value.RequestID]
+		if (value.State == "accepted" || value.State == "progress") && previous.State != "" && previous.State != "accepted" && previous.State != "progress" {
+			return nil
+		}
+		if value.State != "accepted" || previous.State != "progress" {
+			p.acks[value.RequestID] = nativeAck{RequestID: value.RequestID, State: value.State, Progress: value.Progress}
+		}
 	default:
 		return errors.New("unknown native LiteApp control")
 	}
@@ -206,7 +217,9 @@ func (p *nativePages) result(raw string, now time.Time) error {
 	}
 	for _, id := range reply.Result.Acknowledged {
 		for _, sent := range call.acks {
-			if sent.RequestID == id && p.acks[id].State == sent.State {
+			// Each decoded progress sample has its own immutable payload pointer.
+			// An older response must not erase a newer sample with the same state.
+			if sent.RequestID == id && p.acks[id] == sent {
 				delete(p.acks, id)
 			}
 		}

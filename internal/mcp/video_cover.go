@@ -46,7 +46,7 @@ func (d *LocalVideoDownloader) DownloadCover(ctx context.Context, record databas
 	_ = os.Remove(temporary)
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	path, err := d.engine.DownloadSync(ctx, record.CoverURL, temporary, 1, map[string]string{"Origin": "https://channels.weixin.qq.com"}, nil)
+	path, err := d.engine.DownloadSync(ctx, record.CoverURL, temporary, 1, map[string]string{"Origin": "https://channels.weixin.qq.com"}, d.onProgress)
 	if err != nil {
 		d.removeDownloadArtifact(path, temporary)
 		return errors.New("cover download failed")

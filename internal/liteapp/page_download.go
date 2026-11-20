@@ -12,6 +12,7 @@ type pageDownloads struct {
 	ctx      context.Context
 	download func(context.Context, PageDownload) error
 	reply    func(string, string)
+	progress func(string, DownloadProgress)
 	mu       sync.Mutex
 	seen     map[string]string
 	cancel   map[string]context.CancelFunc
@@ -75,6 +76,7 @@ func (d *pageDownloads) accept(request PageDownload) {
 		go func() {
 			defer d.wg.Done()
 			defer cancel()
+			request.OnProgress = d.progressCallback(ctx, request)
 			state := "completed"
 			if d.download(ctx, request) != nil {
 				state = "failed"

@@ -364,26 +364,16 @@ function __handle_download_progress__(e) {
   var progressText = document.getElementById('batch-progress-text');
   var progressBar = document.getElementById('batch-progress-bar');
 
-  if (progressText && progressBar && data.percentage > 0) {
-    // 获取当前处理索引（从文本解析或通过其他方式）
-    // 这里简单地在当前文本后追加百分比
-    // data.total 是单个文件的总大小，不是批量任务的总数
-    // 我们可以显示 "1/5 (45%)"
-
-    // 尝试读取当前的进度文本 "1/5"
+  var details = window.__wxDownloadUI.progressText(data);
+  if (progressText && progressBar && details) {
+    // Keep the batch count separate from the current file's byte progress.
     var currentText = progressText.textContent.split(' ')[0]; // 取第一部分 n/m
     if (currentText && currentText.includes('/')) {
-      var details = data.percentage.toFixed(1) + '%';
-      if (data.total > 0) {
-        var downMB = (data.downloaded / (1024 * 1024)).toFixed(1);
-        var totalMB = (data.total / (1024 * 1024)).toFixed(1);
-        details += ' ' + downMB + '/' + totalMB + ' MB';
-      }
       progressText.textContent = currentText + ' (' + details + ')';
     }
 
     // 更新进度条宽度
-    progressBar.style.width = data.percentage + '%';
+    progressBar.style.width = (data.total > 0 ? Math.max(0, Math.min(100, data.percentage || 0)) : 0) + '%';
   }
 }
 

@@ -56,6 +56,7 @@ type VideoDownloaderDependencies struct {
 	Config       *config.Config
 	DownloadsDir string
 	Engine       VideoDownloadEngine
+	OnProgress   func(float64, int64, int64)
 }
 
 // LocalVideoDownloader downloads a browser-captured video into wx_channel's
@@ -64,11 +65,12 @@ type LocalVideoDownloader struct {
 	cfg          *config.Config
 	downloadsDir string
 	engine       VideoDownloadEngine
+	onProgress   func(float64, int64, int64)
 }
 
 func NewLocalVideoDownloader(deps VideoDownloaderDependencies) *LocalVideoDownloader {
 	dir, _ := filepath.Abs(strings.TrimSpace(deps.DownloadsDir))
-	return &LocalVideoDownloader{cfg: deps.Config, downloadsDir: dir, engine: deps.Engine}
+	return &LocalVideoDownloader{cfg: deps.Config, downloadsDir: dir, engine: deps.Engine, onProgress: deps.OnProgress}
 }
 
 func (d *LocalVideoDownloader) Download(ctx context.Context, request VideoDownloadRequest) (VideoDownloadResult, error) {
@@ -197,7 +199,7 @@ func (d *LocalVideoDownloader) download(ctx context.Context, request VideoDownlo
 	if referer := safeDownloadReferer(browse.PageURL); referer != "" {
 		headers["Referer"] = referer
 	}
-	actualPath, downloadErr := d.engine.DownloadSync(ctx, normalizedURL, tmpPath, connections, headers, nil)
+	actualPath, downloadErr := d.engine.DownloadSync(ctx, normalizedURL, tmpPath, connections, headers, d.onProgress)
 	if downloadErr != nil {
 		d.removeDownloadArtifact(actualPath, tmpPath)
 		d.markDownloadFailed(downloadRepo, downloadRecord)
