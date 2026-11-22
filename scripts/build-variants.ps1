@@ -123,11 +123,31 @@ function Invoke-GoWinres {
     Assert-LastExitCode -CommandName 'go run github.com/tc-hib/go-winres@latest make'
 }
 
+function Ensure-LiteAppNativeDLL {
+    $nativeDllPath = Join-Path $repoRoot '.codex-cache\native-dll-build\wx_channel_liteapp.dll'
+    if (-not (Test-Path -LiteralPath $nativeDllPath -PathType Leaf)) {
+        Write-Host '==> Build native LiteApp DLL' -ForegroundColor Cyan
+        & (Join-Path $PSScriptRoot 'build-liteapp-native.ps1') -OutputDir (Join-Path $repoRoot '.codex-cache\native-dll-build')
+        Assert-LastExitCode -CommandName 'build-liteapp-native.ps1'
+    }
+    $embeddedDir = Join-Path $repoRoot 'internal\liteapp\runtime'
+    if (-not (Test-Path $embeddedDir)) {
+        New-Item -ItemType Directory -Path $embeddedDir -Force | Out-Null
+    }
+    $embeddedDll = Join-Path $embeddedDir 'wx_channel_liteapp.dll'
+    if (-not (Test-Path -LiteralPath $embeddedDll -PathType Leaf) -or 
+        ((Get-Item -LiteralPath $embeddedDll).Length -ne (Get-Item -LiteralPath $nativeDllPath).Length)) {
+        Copy-Item -LiteralPath $nativeDllPath -Destination $embeddedDll -Force
+    }
+}
+
 function Invoke-GoBuild {
     param(
         [Parameter(Mandatory = $true)]
         [string]$OutputName
     )
+
+    Ensure-LiteAppNativeDLL
 
     Push-Location $repoRoot
     try {
@@ -138,7 +158,7 @@ function Invoke-GoBuild {
         if (Test-Path $OutputName) {
             Remove-Item $OutputName -Force
         }
-        go build -mod=vendor -tags=zombiezen_sqlite "-ldflags=$ldflags" -o $OutputName
+        go build -mod=vendor '-tags=zombiezen_sqlite,liteapp_embedded' "-ldflags=$ldflags" -o $OutputName
         Assert-LastExitCode -CommandName ("go build -o " + $OutputName)
     }
     finally {

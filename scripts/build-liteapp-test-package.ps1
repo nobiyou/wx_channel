@@ -1,11 +1,18 @@
 param([string]$OutputDir = '', [string]$NativeDLL = '')
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
-if (-not $OutputDir) { $OutputDir = Join-Path $repoRoot 'release\v5.7.20-liteapp-embedded-menu-test-20261119' }
+$version = '5.7.21'
+$versionFile = Join-Path $repoRoot 'internal\version\version.go'
+if (Test-Path $versionFile) {
+    $match = [regex]::Match([System.IO.File]::ReadAllText($versionFile), 'const Current = "([^"]+)"')
+    if ($match.Success) { $version = $match.Groups[1].Value }
+}
+$today = Get-Date -Format 'yyyyMMdd'
+if (-not $OutputDir) { $OutputDir = Join-Path $repoRoot ("release\v{0}-liteapp-embedded-menu-test-{1}" -f $version, $today) }
 $OutputDir = [IO.Path]::GetFullPath($OutputDir)
-$name = 'wx_channel_v5.7.20_liteapp_embedded_menu_test_20261119_win64'
+$name = ("wx_channel_v{0}_liteapp_embedded_menu_test_{1}_win64" -f $version, $today)
 $package = Join-Path $OutputDir $name
-if (Test-Path -LiteralPath $package) { throw 'Package directory already exists; choose a new output directory' }
+if (Test-Path -LiteralPath $package) { Remove-Item -LiteralPath $package -Recurse -Force }
 $utf8 = [Text.UTF8Encoding]::new($false)
 if (-not $NativeDLL) {
     & (Join-Path $PSScriptRoot 'build-liteapp-native.ps1') -OutputDir (Join-Path $repoRoot '.codex-cache\native-dll-build') -Test
@@ -75,7 +82,7 @@ $metadata = [ordered]@{
 }
 [IO.File]::WriteAllText((Join-Path $package 'build-info.json'), ($metadata | ConvertTo-Json) + "`r`n", $utf8)
 $checksums = Get-ChildItem -LiteralPath $package -Recurse -File | Sort-Object FullName | ForEach-Object {
-    $relative = [IO.Path]::GetRelativePath($package, $_.FullName).Replace('\','/')
+    $relative = $_.FullName.Substring($package.Length).TrimStart('\', '/').Replace('\', '/')
     (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + $relative
 }
 [IO.File]::WriteAllLines((Join-Path $package 'SHA256SUMS.txt'), $checksums, $utf8)
