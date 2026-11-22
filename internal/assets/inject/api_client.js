@@ -655,13 +655,15 @@ window.__wx_api_client = {
       methods.finderUserPage = !!(window.WXU.API && typeof window.WXU.API.finderUserPage === 'function');
       methods.finderSearch = !!(window.WXU.API2 && typeof window.WXU.API2.finderSearch === 'function');
       methods.finderGetInteractionedFeedList = !!(window.WXU.API4 && typeof window.WXU.API4.finderGetInteractionedFeedList === 'function');
+      methods.finderLiveUserPage = !!(window.WXU.API && (typeof window.WXU.API.finderLiveUserPage === 'function' || typeof window.WXU.API.livePage === 'function'));
+      methods.liveInteraction = !!(window.__wx_channels_live_data__ || window.__wx_channels_capture_live_data__);
     }
     this.apiMethods = methods;
     return {
       pagePath: window.location.pathname,
       href: window.location.href,
       finderUsername: this.collectFinderUsername(),
-      apiReady: !!(methods.finderGetCommentDetail || methods.finderGetCommentList || methods.finderUserPage || methods.finderSearch || methods.finderGetInteractionedFeedList),
+      apiReady: !!(methods.finderGetCommentDetail || methods.finderGetCommentList || methods.finderUserPage || methods.finderSearch || methods.finderGetInteractionedFeedList || methods.finderLiveUserPage || methods.liveInteraction),
       apiFunctional: this.apiFunctional,
       apiProbeStatus: this.apiProbeStatus,
       apiProbeAt: this.apiProbeAt,
@@ -978,6 +980,60 @@ window.__wx_api_client = {
           ...r,
           payload: payload
         });
+        return;
+      }
+
+      // 获取账号直播回放与历史直播列表
+      if (key === 'key:channels:live_feed_list') {
+        var payload = {
+          username: body.username,
+          finderUsername: window.__wx_username || '',
+          lastBuffer: body.next_marker ? decodeURIComponent(body.next_marker) : '',
+          needFansCount: 0,
+          objectId: '0'
+        };
+        var liveFn = window.WXU && window.WXU.API && (window.WXU.API.finderLiveUserPage || window.WXU.API.livePage);
+        if (!liveFn) {
+          resp({
+            errCode: 1011,
+            errMsg: '当前客户端未提供 finderLiveUserPage API，请先在微信中打开该博主主页',
+            payload: payload
+          });
+          return;
+        }
+        try {
+          var liveResult = await liveFn(payload);
+          console.log('[API客户端] finderLiveUserPage 查询完成');
+          resp({
+            ...liveResult,
+            payload: payload
+          });
+        } catch (e) {
+          resp({
+            errCode: 1012,
+            errMsg: e && e.message ? e.message : String(e),
+            payload: payload
+          });
+        }
+        return;
+      }
+
+      // 获取直播间实时互动数据与状态
+      if (key === 'key:channels:live_state' || key === 'key:channels:live_interaction') {
+        var liveData = window.__wx_channels_live_data__ || window.__wx_channels_live_interactions__ || null;
+        if (liveData) {
+          resp({
+            errCode: 0,
+            errMsg: 'ok',
+            data: liveData
+          });
+        } else {
+          resp({
+            errCode: 1013,
+            errMsg: '当前页面不是正在进行的直播间或尚未捕获到直播数据',
+            data: null
+          });
+        }
         return;
       }
 

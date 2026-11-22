@@ -40,8 +40,15 @@ func logPageActivity(value pageActivity) {
 }
 
 func logCapturedVideo(record *database.BrowseRecord) {
-	utils.LogFileInfo("[视频采集][LiteApp] 新增 ID=%q | 标题=%q | 作者=%q | 来源=接口（可能含预加载）",
-		activityLogText(record.ID, 200), activityLogText(record.Title, 300), activityLogText(record.Author, 120))
+	extra := ""
+	if record.MusicName != "" {
+		extra += " | BGM=" + record.MusicName
+	}
+	if len(record.Topics) > 0 {
+		extra += " | 话题=" + strings.Join(record.Topics, ",")
+	}
+	utils.LogFileInfo("[视频采集][LiteApp] 新增 ID=%q | 标题=%q | 作者=%q%s | 来源=接口（可能含预加载）",
+		activityLogText(record.ID, 200), activityLogText(record.Title, 300), activityLogText(record.Author, 120), extra)
 }
 
 func activityLogText(value string, limit int) string {

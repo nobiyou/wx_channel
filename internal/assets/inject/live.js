@@ -528,9 +528,19 @@
     } else if (kind === 'finderGetLiveInfo') {
       state.live = data;
       state.profile = extractedProfile;
+      updateLiveStatsFromInfo(data);
+      syncLiveInteraction(false);
     } else if (kind === 'joinLive') {
       state.live = data;
       state.profile = extractedProfile;
+      updateLiveStatsFromInfo(data);
+      syncLiveInteraction(false);
+    } else if (kind === 'finderGetLiveMsg' || kind === 'getLiveMsg') {
+      state.lastLiveMsg = data;
+      handleLiveMessages(data);
+      try {
+        window.dispatchEvent(new CustomEvent('wx_channels_live_msg', { detail: { kind: kind, data: data } }));
+      } catch (e) {}
     }
     var stream = extractStream(raw);
     updateLiveKey(kind, raw, stream);
@@ -540,9 +550,130 @@
       if (firstStream) log('已捕获直播流，下载按钮已就绪', 'debug');
     }
     maybeLogLiveDetails(kind);
+    publishLiveState();
     window.dispatchEvent(new CustomEvent('wx_channels_live_ready', { detail: state }));
     updateButton();
   };
+
+  var interactionMessages = [];
+  var interactionSeenMsgIds = {};
+  var pendingSyncMessages = [];
+  var lastSyncTime = 0;
+
+  function updateLiveStatsFromInfo(data) {
+    if (!data) return;
+    var info = data.liveInfo || data.live || data.info || data;
+    if (info.onlineCount != null) state.onlineCount = Number(info.onlineCount) || 0;
+    if (info.participantCount != null) state.viewerCount = Number(info.participantCount) || 0;
+    if (info.likeCount != null) state.likeCount = Number(info.likeCount) || 0;
+    if (info.totalViewerCount != null) state.viewerCount = Number(info.totalViewerCount) || 0;
+
+    var goods = data.goodsList || data.productList || info.goodsList || info.productList || (data.shopWindow && data.shopWindow.goodsList);
+    if (Array.isArray(goods)) {
+      state.goodsList = goods;
+    }
+  }
+
+  function handleLiveMessages(data) {
+    if (!data) return;
+    var rawList = data.msgList || data.messages || data.msg || (Array.isArray(data) ? data : []);
+    if (!Array.isArray(rawList)) return;
+
+    var added = 0;
+    for (var i = 0; i < rawList.length; i++) {
+      var rawMsg = rawList[i];
+      var norm = normalizeLiveMessage(rawMsg);
+      if (!norm) continue;
+      if (norm.id && interactionSeenMsgIds[norm.id]) continue;
+      if (norm.id) interactionSeenMsgIds[norm.id] = true;
+
+      interactionMessages.push(norm);
+      pendingSyncMessages.push(norm);
+      added++;
+    }
+
+    if (interactionMessages.length > 2000) {
+      interactionMessages = interactionMessages.slice(interactionMessages.length - 2000);
+    }
+    if (added > 0) {
+      syncLiveInteraction(false);
+    }
+  }
+
+  function normalizeLiveMessage(item) {
+    if (!item) return null;
+    var t = item.type || item.msgType || item.msg_type;
+    var msgType = 'danmaku';
+    if (t === 2 || t === '2' || t === 'like') msgType = 'like';
+    else if (t === 3 || t === '3' || t === 'enter') msgType = 'enter';
+    else if (t === 4 || t === '4' || t === 'gift') msgType = 'gift';
+    else if (t === 5 || t === '5' || t === 'follow') msgType = 'follow';
+    else if (t === 6 || t === '6' || t === 'product' || t === 'shop') msgType = 'product';
+
+    var nickname = item.nickname || item.fromNickname || item.fromUser || (item.contact && item.contact.nickname) || '观众';
+    var content = item.content || item.description || item.msg || '';
+    return {
+      id: String(item.clientMsgId || item.msgId || item.seq || item.id || ('msg_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6))),
+      type: msgType,
+      nickname: nickname,
+      headUrl: item.headUrl || item.avatarUrl || (item.contact && item.contact.headUrl) || '',
+      content: content,
+      giftName: item.giftName || item.rewardName || '',
+      giftCount: Number(item.giftCount || item.rewardCount) || 0,
+      likeCount: Number(item.likeCount || item.count) || 0,
+      timestamp: item.timestamp || item.createTime || Date.now()
+    };
+  }
+
+  function publishLiveState() {
+    var snapshot = {
+      liveId: liveID(),
+      anchor: author(),
+      title: title(),
+      status: state.streamUrl ? 'living' : 'unknown',
+      streamUrl: state.streamUrl || '',
+      onlineCount: state.onlineCount || 0,
+      likeCount: state.likeCount || 0,
+      viewerCount: state.viewerCount || 0,
+      goodsList: state.goodsList || [],
+      messages: interactionMessages.slice(Math.max(0, interactionMessages.length - 100)),
+      updatedAt: Date.now()
+    };
+    window.__wx_channels_live_data__ = snapshot;
+    try {
+      window.dispatchEvent(new CustomEvent('wx_channels_live_interaction', { detail: snapshot }));
+    } catch (e) {}
+  }
+
+  function syncLiveInteraction(force) {
+    var now = Date.now();
+    if (!force && now - lastSyncTime < 800 && pendingSyncMessages.length < 15) {
+      return;
+    }
+    lastSyncTime = now;
+    var batch = pendingSyncMessages.slice();
+    pendingSyncMessages = [];
+
+    var payload = {
+      liveId: liveID(),
+      anchor: author(),
+      title: title(),
+      status: state.streamUrl ? 'living' : 'unknown',
+      streamUrl: state.streamUrl || '',
+      onlineCount: state.onlineCount || 0,
+      likeCount: state.likeCount || 0,
+      viewerCount: state.viewerCount || 0,
+      goodsList: state.goodsList || [],
+      messages: batch
+    };
+    publishLiveState();
+
+    apiFetch('/__wx_channels_api/live_interaction', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    }).catch(function () {});
+  }
 
   function mount() {
     if (state.button) {

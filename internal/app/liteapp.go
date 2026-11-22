@@ -24,10 +24,21 @@ func (app *App) startNativeCapture(parent context.Context) func() {
 	if app.WSHub != nil {
 		removeSearch = app.WSHub.RegisterLocalClient("native-liteapp", func() websocket.ClientStateBody {
 			status := bridge.Snapshot()
-			return websocket.ClientStateBody{PagePath: "native:liteapp", Href: liteapp.PageURL, APIReady: status.SearchReady || status.CommentsReady, APIProbeStatus: "deferred", Methods: map[string]bool{"finderSearch": status.SearchReady, "finderGetCommentList": status.CommentsReady}}
+			return websocket.ClientStateBody{
+				PagePath:       "native:liteapp",
+				Href:           liteapp.PageURL,
+				APIReady:       status.SearchReady || status.CommentsReady || status.UserPageReady || status.DetailReady,
+				APIProbeStatus: "deferred",
+				Methods: map[string]bool{
+					"finderSearch":           status.SearchReady,
+					"finderGetCommentList":   status.CommentsReady,
+					"finderUserPage":         status.UserPageReady,
+					"finderGetCommentDetail": status.DetailReady,
+				},
+			}
 		}, func(ctx context.Context, key string, body interface{}, timeout time.Duration) (json.RawMessage, error) {
 			raw, err := liteAppCall(ctx, bridge, key, body, timeout)
-			if errors.Is(err, liteapp.ErrSearchUnavailable) || errors.Is(err, liteapp.ErrCommentsUnavailable) {
+			if errors.Is(err, liteapp.ErrSearchUnavailable) || errors.Is(err, liteapp.ErrCommentsUnavailable) || errors.Is(err, liteapp.ErrUserPageUnavailable) || errors.Is(err, liteapp.ErrDetailUnavailable) {
 				return nil, fmt.Errorf("%w: native LiteApp API unavailable", websocket.ErrNoReadyClient)
 			}
 			return json.RawMessage(raw), err

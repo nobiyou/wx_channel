@@ -1,0 +1,166 @@
+package handlers
+
+import (
+	"encoding/json"
+	"net/http"
+	"sync"
+	"time"
+
+	"wx_channel/internal/utils"
+
+	"github.com/qtgolang/SunnyNet/SunnyNet"
+)
+
+// LiveMessage 单条直播互动消息 (弹幕/进房/点赞/打赏/关注/带货)
+type LiveMessage struct {
+	ID        string `json:"id,omitempty"`
+	Type      string `json:"type"` // danmaku, enter, like, gift, follow, product, system
+	Nickname  string `json:"nickname"`
+	HeadURL   string `json:"headUrl,omitempty"`
+	Content   string `json:"content,omitempty"`
+	GiftName  string `json:"giftName,omitempty"`
+	GiftCount int    `json:"giftCount,omitempty"`
+	LikeCount int    `json:"likeCount,omitempty"`
+	Timestamp int64  `json:"timestamp"`
+}
+
+// LiveInteractionSnapshot 直播实时互动与热度快照
+type LiveInteractionSnapshot struct {
+	LiveID      string                   `json:"liveId"`
+	Anchor      string                   `json:"anchor"`
+	Title       string                   `json:"title"`
+	Status      string                   `json:"status"` // living, ended, unknown
+	StreamURL   string                   `json:"streamUrl,omitempty"`
+	OnlineCount int                      `json:"onlineCount"`
+	LikeCount   int                      `json:"likeCount"`
+	ViewerCount int                      `json:"viewerCount"`
+	GoodsList   []map[string]interface{} `json:"goodsList,omitempty"`
+	Messages    []LiveMessage            `json:"messages,omitempty"`
+	UpdatedAt   time.Time                `json:"updatedAt"`
+}
+
+var (
+	liveStoreMu       sync.RWMutex
+	liveLatestState   *LiveInteractionSnapshot
+	liveMessageBuffer []LiveMessage
+	liveMessageSeen   = make(map[string]struct{})
+)
+
+const maxLiveMessageBufferSize = 5000
+
+// ResetLiveInteraction 重置直播状态（主要用于测试）
+func ResetLiveInteraction() {
+	liveStoreMu.Lock()
+	defer liveStoreMu.Unlock()
+	liveLatestState = nil
+	liveMessageBuffer = nil
+	liveMessageSeen = make(map[string]struct{})
+}
+
+// UpdateLiveInteraction 更新实时直播状态与追加互动消息
+func UpdateLiveInteraction(snapshot *LiveInteractionSnapshot) {
+	if snapshot == nil {
+		return
+	}
+	liveStoreMu.Lock()
+	defer liveStoreMu.Unlock()
+
+	if snapshot.UpdatedAt.IsZero() {
+		snapshot.UpdatedAt = time.Now()
+	}
+
+	if liveLatestState == nil || liveLatestState.LiveID != snapshot.LiveID {
+		liveMessageBuffer = make([]LiveMessage, 0, 500)
+		liveMessageSeen = make(map[string]struct{})
+	}
+
+	// 记录并去重消息
+	for _, msg := range snapshot.Messages {
+		if msg.ID != "" {
+			if _, exists := liveMessageSeen[msg.ID]; exists {
+				continue
+			}
+			liveMessageSeen[msg.ID] = struct{}{}
+		}
+		liveMessageBuffer = append(liveMessageBuffer, msg)
+	}
+
+	// 保持最大缓冲区
+	if len(liveMessageBuffer) > maxLiveMessageBufferSize {
+		excess := len(liveMessageBuffer) - maxLiveMessageBufferSize
+		liveMessageBuffer = liveMessageBuffer[excess:]
+	}
+
+	snapshotCopy := *snapshot
+	snapshotCopy.Messages = make([]LiveMessage, len(liveMessageBuffer))
+	copy(snapshotCopy.Messages, liveMessageBuffer)
+	liveLatestState = &snapshotCopy
+}
+
+// GetLatestLiveInteraction 获取最新直播状态与互动消息
+func GetLatestLiveInteraction() *LiveInteractionSnapshot {
+	liveStoreMu.RLock()
+	defer liveStoreMu.RUnlock()
+	if liveLatestState == nil {
+		return nil
+	}
+	res := *liveLatestState
+	res.Messages = make([]LiveMessage, len(liveMessageBuffer))
+	copy(res.Messages, liveMessageBuffer)
+	return &res
+}
+
+// HandleLiveInteraction 处理来自 live.js 前端的直播互动数据同步请求
+func (h *UploadHandler) HandleLiveInteraction(conn *SunnyNet.HttpConn) bool {
+	if conn == nil || conn.Request == nil || conn.Request.URL == nil || conn.Request.URL.Path != "/__wx_channels_api/live_interaction" {
+		return false
+	}
+
+	cfg := h.getConfig()
+	if cfg != nil && cfg.SecretToken != "" && conn.Request.Header.Get("X-Local-Auth") != cfg.SecretToken {
+		conn.StopRequest(http.StatusUnauthorized, `{"success":false,"error":"unauthorized"}`, jsonHeaders())
+		return true
+	}
+
+	if conn.Request.Method == http.MethodGet {
+		state := GetLatestLiveInteraction()
+		if state == nil {
+			h.sendJSONResponse(conn, http.StatusOK, map[string]interface{}{
+				"success": true,
+				"data":    nil,
+				"message": "尚未捕获到正在进行的直播数据",
+			})
+			return true
+		}
+		h.sendJSONResponse(conn, http.StatusOK, map[string]interface{}{
+			"success": true,
+			"data":    state,
+		})
+		return true
+	}
+
+	if conn.Request.Method == http.MethodPost {
+		if conn.Request.Body == nil {
+			h.sendErrorResponse(conn, http.ErrBodyNotAllowed)
+			return true
+		}
+		var snapshot LiveInteractionSnapshot
+		if err := json.NewDecoder(conn.Request.Body).Decode(&snapshot); err != nil {
+			h.sendErrorResponse(conn, err)
+			return true
+		}
+		_ = conn.Request.Body.Close()
+
+		UpdateLiveInteraction(&snapshot)
+		utils.Info("[直播互动] 收到状态同步: 场次=%s 在线=%d 点赞=%d 消息增量=%d", snapshot.LiveID, snapshot.OnlineCount, snapshot.LikeCount, len(snapshot.Messages))
+
+		h.sendJSONResponse(conn, http.StatusOK, map[string]interface{}{
+			"success": true,
+			"message": "ok",
+		})
+		return true
+	}
+
+	h.sendErrorResponse(conn, http.ErrNotSupported)
+	return true
+}

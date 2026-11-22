@@ -36,6 +36,8 @@ type nativePage struct {
 	due, searchSeen     time.Time
 	active, searchReady bool
 	commentsReady       bool
+	userPageReady       bool
+	detailReady         bool
 	activityKey         string
 	cancelled           []string
 }
@@ -84,7 +86,7 @@ func (p *nativePages) control(raw []byte, now time.Time) error {
 			p.searches[value.RequestID] = &nativeSearchJob{command: value.searchCommand, deadline: now.Add(time.Duration(value.TimeoutMS) * time.Millisecond)}
 		}
 		for _, page := range p.pages {
-			if page.searchReady || page.commentsReady {
+			if page.searchReady || page.commentsReady || page.userPageReady || page.detailReady {
 				page.due = time.Time{}
 			}
 		}
@@ -172,6 +174,8 @@ func (p *nativePages) result(raw string, now time.Time) error {
 			Search       struct {
 				Ready         bool `json:"ready"`
 				CommentsReady bool `json:"comments_ready"`
+				UserPageReady bool `json:"userpage_ready"`
+				DetailReady   bool `json:"detail_ready"`
 				Responses     []struct {
 					RequestID string `json:"request_id"`
 					Raw       string `json:"raw"`
@@ -194,8 +198,10 @@ func (p *nativePages) result(raw string, now time.Time) error {
 	if page := p.pages[call.page]; page != nil {
 		page.active, page.searchReady, page.searchSeen = reply.Result.Mounted, reply.Result.Search.Ready, now
 		page.commentsReady = reply.Result.Search.CommentsReady
+		page.userPageReady = reply.Result.Search.UserPageReady
+		page.detailReady = reply.Result.Search.DetailReady
 		page.due = now.Add(15 * time.Second)
-		if page.active || page.searchReady || page.commentsReady {
+		if page.active || page.searchReady || page.commentsReady || page.userPageReady || page.detailReady {
 			page.due = now.Add(700 * time.Millisecond)
 		}
 	}
@@ -294,11 +300,15 @@ func (p *nativePages) tick(now time.Time) error {
 				acks = append(acks, ack)
 			}
 			commands := []searchCommand{}
-			if !p.stopping && (page.searchReady || page.commentsReady) && now.Sub(page.searchSeen) < 6*time.Second {
+			if !p.stopping && (page.searchReady || page.commentsReady || page.userPageReady || page.detailReady) && now.Sub(page.searchSeen) < 6*time.Second {
 				for _, job := range p.searches {
 					capable := page.searchReady
 					if job.command.Comments != nil {
 						capable = page.commentsReady
+					} else if job.command.UserPage != nil {
+						capable = page.userPageReady
+					} else if job.command.FeedProfile != nil {
+						capable = page.detailReady
 					}
 					if job.page == 0 && capable {
 						job.page = id
@@ -322,7 +332,7 @@ func (p *nativePages) tick(now time.Time) error {
 	}
 	if now.Sub(p.lastHealth) >= time.Second {
 		p.lastHealth = now
-		mounted, ready, commentsReady := 0, 0, 0
+		mounted, ready, commentsReady, userPageReady, detailReady := 0, 0, 0, 0, 0
 		for _, page := range p.pages {
 			if page.active {
 				mounted++
@@ -333,8 +343,14 @@ func (p *nativePages) tick(now time.Time) error {
 			if !p.stopping && page.commentsReady && now.Sub(page.searchSeen) < 6*time.Second {
 				commentsReady++
 			}
+			if !p.stopping && page.userPageReady && now.Sub(page.searchSeen) < 6*time.Second {
+				userPageReady++
+			}
+			if !p.stopping && page.detailReady && now.Sub(page.searchSeen) < 6*time.Second {
+				detailReady++
+			}
 		}
-		return p.emit(map[string]any{"kind": "page_health", "mounted": mounted, "candidates": len(p.pages), "executions": p.sequence, "read_failures": p.failures, "search_ready": ready, "comments_ready": commentsReady})
+		return p.emit(map[string]any{"kind": "page_health", "mounted": mounted, "candidates": len(p.pages), "executions": p.sequence, "read_failures": p.failures, "search_ready": ready, "comments_ready": commentsReady, "userpage_ready": userPageReady, "detail_ready": detailReady})
 	}
 	return nil
 }

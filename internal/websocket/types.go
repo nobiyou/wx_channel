@@ -102,5 +102,7 @@ type ClientStatus struct {
 	SupportsSearch     bool            `json:"supports_search"`
 	SupportsFeed       bool            `json:"supports_feed"`
 	SupportsProfile    bool            `json:"supports_profile"`
-	SupportsComment    bool            `json:"supports_comment"`
+	SupportsComment         bool            `json:"supports_comment"`
+	SupportsLiveReplay      bool            `json:"supports_live_replay"`
+	SupportsLiveInteraction bool            `json:"supports_live_interaction"`
 }

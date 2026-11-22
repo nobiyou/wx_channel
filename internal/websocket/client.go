@@ -381,6 +381,10 @@ func (c *Client) SupportsKey(key string) bool {
 		return c.methods["finderSearch"]
 	case "key:channels:feed_list":
 		return c.methods["finderUserPage"]
+	case "key:channels:live_feed_list":
+		return c.methods["finderLiveUserPage"] || c.methods["livePage"]
+	case "key:channels:live_state", "key:channels:live_interaction":
+		return c.methods["liveInteraction"] || strings.Contains(strings.ToLower(c.pagePath), "live")
 	case "key:channels:feed_profile":
 		return c.methods["finderGetCommentDetail"]
 	case "key:channels:shared_feed_profile":
@@ -460,7 +464,9 @@ func (c *Client) statusAt(now time.Time, staleAfter time.Duration) ClientStatus 
 		SupportsSearch:  c.apiReady && methods["finderSearch"],
 		SupportsFeed:    c.apiReady && methods["finderUserPage"],
 		SupportsProfile: c.apiReady && methods["finderGetCommentDetail"],
-		SupportsComment: c.apiReady && methods["finderGetCommentList"],
+		SupportsComment:         c.apiReady && methods["finderGetCommentList"],
+		SupportsLiveReplay:      c.apiReady && (methods["finderLiveUserPage"] || methods["livePage"]),
+		SupportsLiveInteraction: c.apiReady && (methods["liveInteraction"] || strings.Contains(strings.ToLower(c.pagePath), "live")),
 	}
 }
 

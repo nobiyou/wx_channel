@@ -73,7 +73,7 @@ func TestStreamableHTTPRequiresBearerAndListsTools(t *testing.T) {
 			t.Errorf("tool %q is not annotated read-only", tool.Name)
 		}
 	}
-	if len(result.Tools) != 17 {
+	if len(result.Tools) != 19 {
 		t.Fatalf("unexpected tool count: %d", len(result.Tools))
 	}
 	for _, name := range []string{
@@ -83,6 +83,7 @@ func TestStreamableHTTPRequiresBearerAndListsTools(t *testing.T) {
 		"start_video_analysis", "get_video_analysis_status", "get_video_analysis_shots", "get_video_analysis_report",
 		"save_video_analysis_review",
 		"search_channel_accounts", "search_channel_videos", "list_channel_videos", "get_channel_video_profile", "list_channel_comments", "resolve_channel_share_link",
+		"list_channel_live_replays", "get_channel_live_interaction",
 	} {
 		if !got[name] {
 			t.Errorf("tool %q missing from ListTools", name)

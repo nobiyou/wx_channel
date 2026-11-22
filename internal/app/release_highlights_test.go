@@ -21,20 +21,20 @@ func TestReleaseHighlightsMatchCurrentVersion(t *testing.T) {
 
 	joined := strings.Join(releaseHighlights[:], "\n")
 	for _, expected := range []string{
-		"个人主页",
-		"下载操作",
-		"下载结果",
-		"批量结果",
-		"其他操作",
+		"直播历史",
+		"直播互动",
+		"评论层级",
+		"作者主页",
+		"接口协议",
 	} {
 		if !strings.Contains(joined, expected) {
 			t.Fatalf("release highlights missing %q", expected)
 		}
 	}
 
-	for _, retired := range []string{"批量下载修复", "下载模式对齐"} {
+	for _, retired := range []string{"批量下载修复", "下载模式对齐", "个人主页 - 修复批量下载"} {
 		if strings.Contains(joined, retired) {
-			t.Fatalf("release highlights still contain retired v5.7.0 item %q", retired)
+			t.Fatalf("release highlights still contain retired item %q", retired)
 		}
 	}
 }

@@ -28,6 +28,18 @@ type BrowseRecord struct {
 	PageURL         string    `json:"pageUrl"`
 	CreatedAt       time.Time `json:"createdAt"`
 	UpdatedAt       time.Time `json:"updatedAt"`
+
+	// Transient / enriched metadata from LiteApp & Finder APIs
+	NonceID         string    `json:"nonceId,omitempty"`
+	AuthorAvatar    string    `json:"authorAvatar,omitempty"`
+	AuthorSignature string    `json:"authorSignature,omitempty"`
+	AuthorAuthInfo  string    `json:"authorAuthInfo,omitempty"`
+	ExtReadingTitle string    `json:"extReadingTitle,omitempty"`
+	ExtReadingURL   string    `json:"extReadingUrl,omitempty"`
+	MusicName       string    `json:"musicName,omitempty"`
+	MusicSinger     string    `json:"musicSinger,omitempty"`
+	MusicURL        string    `json:"musicUrl,omitempty"`
+	Topics          []string  `json:"topics,omitempty"`
 }
 
 // DownloadRecord 表示视频下载记录

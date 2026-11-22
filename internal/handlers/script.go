@@ -84,6 +84,8 @@ func (h *ScriptHandler) SetLiveScript(script []byte) {
 	h.liveJS = script
 }
 
+var scriptHandlerSeq uint64
+
 // NewScriptHandler 创建脚本处理器
 func NewScriptHandler(cfg *config.Config, coreJS, decryptJS, downloadJS, homeJS, feedJS, profileJS, batchDownloadJS, zipJS, fileSaverJS, mittJS, eventbusJS, utilsJS, apiClientJS, keepAliveJS []byte, version string) *ScriptHandler {
 	// Download and live pages need different hooks in the shared bundles. Carry
@@ -92,7 +94,7 @@ func NewScriptHandler(cfg *config.Config, coreJS, decryptJS, downloadJS, homeJS,
 	if strings.Contains(version, "?") {
 		separator = "&"
 	}
-	runtimeID := time.Now().UnixNano()
+	runtimeID := time.Now().UnixNano() + int64(atomic.AddUint64(&scriptHandlerSeq, 1))
 	channelsScriptVersion := fmt.Sprintf("%s%swx_channels=%x", version, separator, runtimeID)
 	liveScriptVersion := fmt.Sprintf("%s%swx_live=%x", version, separator, runtimeID)
 	return &ScriptHandler{
@@ -1655,6 +1657,8 @@ func (h *ScriptHandler) handleLivePageApis(path, content string) (string, bool) 
 	wrap("finderGetCommentDetail", regexp.MustCompile(`(?s)async\s+finderGetCommentDetail\s*\(([^)]+)\)\s*\{(.*?)\}\s*async`), `__wx_live_result__&&__wx_live_result__.data`)
 	wrap("finderGetLiveInfo", regexp.MustCompile(`(?s)async\s+finderGetLiveInfo\s*\(([^)]+)\)\s*\{(.*?)\}\s*async`), `__wx_live_result__&&__wx_live_result__.data`)
 	wrap("joinLive", regexp.MustCompile(`(?s)async\s+joinLive\s*\(([^)]+)\)\s*\{(.*?)\}\s*async`), `__wx_live_result__&&__wx_live_result__.data`)
+	wrap("finderGetLiveMsg", regexp.MustCompile(`(?s)async\s+finderGetLiveMsg\s*\(([^)]+)\)\s*\{(.*?)\}\s*async`), `__wx_live_result__&&__wx_live_result__.data`)
+	wrap("getLiveMsg", regexp.MustCompile(`(?s)async\s+getLiveMsg\s*\(([^)]+)\)\s*\{(.*?)\}\s*async`), `__wx_live_result__&&__wx_live_result__.data`)
 	return content, changed
 }
 

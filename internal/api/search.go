@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"wx_channel/internal/config"
+	"wx_channel/internal/handlers"
 	"wx_channel/internal/response"
 	"wx_channel/internal/utils"
 	"wx_channel/internal/websocket"
@@ -295,6 +296,92 @@ func (s *SearchService) GetFeedList(w http.ResponseWriter, r *http.Request) {
 	}
 
 	response.Success(w, result)
+}
+
+// GetLiveFeedListRequest 获取直播历史与回放列表请求参数
+type GetLiveFeedListRequest struct {
+	Username   string `json:"username"`
+	NextMarker string `json:"next_marker"`
+	Page       int    `json:"page"`
+	PageSize   int    `json:"page_size"`
+}
+
+// GetLiveFeedList 获取账号的直播历史与回放列表
+func (s *SearchService) GetLiveFeedList(w http.ResponseWriter, r *http.Request) {
+	var req GetLiveFeedListRequest
+
+	if r.Method == http.MethodGet {
+		req.Username = r.URL.Query().Get("username")
+		req.NextMarker = r.URL.Query().Get("next_marker")
+		req.Page, _ = strconv.Atoi(r.URL.Query().Get("page"))
+		req.PageSize, _ = strconv.Atoi(r.URL.Query().Get("page_size"))
+	} else if r.Method == http.MethodPost {
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			response.Error(w, 400, "Invalid request body")
+			return
+		}
+	}
+
+	if req.Username == "" {
+		response.Error(w, 400, "username is required")
+		return
+	}
+
+	if req.Page <= 0 {
+		req.Page = 1
+	}
+	if req.PageSize <= 0 || req.PageSize > 50 {
+		req.PageSize = 20
+	}
+
+	body := websocket.FeedListBody{
+		Username:   req.Username,
+		NextMarker: req.NextMarker,
+	}
+
+	data, err := s.callAPI("key:channels:live_feed_list", body, 60*time.Second)
+	if err != nil {
+		if isClientUnavailableError(err) {
+			response.ErrorWithStatus(w, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "No ready WeChat page is available for live feed list. Please open the creator profile in WeChat.")
+			return
+		}
+		response.Error(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	var result interface{}
+	if err := json.Unmarshal(data, &result); err != nil {
+		response.Success(w, json.RawMessage(data))
+		return
+	}
+
+	response.Success(w, result)
+}
+
+// GetLiveInteraction 获取直播间实时互动数据与状态
+func (s *SearchService) GetLiveInteraction(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+	defer cancel()
+
+	data, err := s.callAPIWithContext(ctx, "key:channels:live_state", nil, 3*time.Second)
+	if err == nil && len(data) > 0 {
+		var result interface{}
+		if err := json.Unmarshal(data, &result); err == nil {
+			response.Success(w, result)
+			return
+		}
+	}
+
+	snapshot := handlers.GetLatestLiveInteraction()
+	if snapshot != nil {
+		response.Success(w, snapshot)
+		return
+	}
+
+	response.Success(w, map[string]interface{}{
+		"live":    nil,
+		"message": "当前未检测到进行中的直播间或尚未捕获到互动数据，请在微信中打开对应直播间",
+	})
 }
 
 // GetFeedProfileRequest 获取视频详情请求参数
@@ -1060,6 +1147,8 @@ func (s *SearchService) GetStatus(w http.ResponseWriter, r *http.Request) {
 	feedReadyCount := 0
 	profileReadyCount := 0
 	commentReadyCount := 0
+	liveReadyCount := 0
+	liveInteractionReadyCount := 0
 	for _, client := range clientStatuses {
 		if client.APIReady {
 			readyCount++
@@ -1082,6 +1171,12 @@ func (s *SearchService) GetStatus(w http.ResponseWriter, r *http.Request) {
 		if client.Fresh && client.SupportsComment {
 			commentReadyCount++
 		}
+		if client.Fresh && client.SupportsLiveReplay {
+			liveReadyCount++
+		}
+		if client.Fresh && client.SupportsLiveInteraction {
+			liveInteractionReadyCount++
+		}
 	}
 	platformStatuses := buildChannelPlatformStatuses(clientStatuses)
 	availableStatusCount := 0
@@ -1092,20 +1187,22 @@ func (s *SearchService) GetStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	status := map[string]interface{}{
-		"connected":             len(clientStatuses) > 0,
-		"clients":               len(clientStatuses),
-		"ready_clients":         readyCount,
-		"fresh_clients":         freshCount,
-		"schedulable_clients":   schedulableCount,
-		"search_ready_clients":  searchReadyCount,
-		"feed_ready_clients":    feedReadyCount,
-		"profile_ready_clients": profileReadyCount,
-		"comment_ready_clients": commentReadyCount,
-		"client_list":           clientStatuses,
-		"statuses":              platformStatuses,
-		"available_count":       availableStatusCount,
-		"total_count":           len(platformStatuses),
-		"status_updated_at":     time.Now().UTC().Format(time.RFC3339),
+		"connected":                      len(clientStatuses) > 0,
+		"clients":                        len(clientStatuses),
+		"ready_clients":                  readyCount,
+		"fresh_clients":                  freshCount,
+		"schedulable_clients":            schedulableCount,
+		"search_ready_clients":           searchReadyCount,
+		"feed_ready_clients":             feedReadyCount,
+		"profile_ready_clients":          profileReadyCount,
+		"comment_ready_clients":          commentReadyCount,
+		"live_ready_clients":             liveReadyCount,
+		"live_interaction_ready_clients": liveInteractionReadyCount,
+		"client_list":                    clientStatuses,
+		"statuses":                       platformStatuses,
+		"available_count":                availableStatusCount,
+		"total_count":                    len(platformStatuses),
+		"status_updated_at":              time.Now().UTC().Format(time.RFC3339),
 	}
 	if s.hub != nil {
 		status["stale_after_seconds"] = int(s.hub.LivenessTimeout() / time.Second)
@@ -1119,6 +1216,9 @@ func (s *SearchService) GetStatus(w http.ResponseWriter, r *http.Request) {
 // RegisterRoutes 注册搜索相关路由
 func (s *SearchService) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/search/contact", s.SearchContact)
+	mux.HandleFunc("/api/v1/search/contact/live/list", s.GetLiveFeedList)
+	mux.HandleFunc("/api/v1/search/contact/live/replay", s.GetLiveFeedList)
+	mux.HandleFunc("/api/v1/search/live/interaction", s.GetLiveInteraction)
 	mux.HandleFunc("/api/v1/search/feed/search", s.SearchFeed)
 	mux.HandleFunc("/api/v1/search/feed", s.GetFeedList)
 	mux.HandleFunc("/api/v1/search/feed/profile", s.GetFeedProfile)
@@ -1131,6 +1231,9 @@ func (s *SearchService) RegisterRoutes(mux *http.ServeMux) {
 
 	// 兼容旧路由
 	mux.HandleFunc("/api/search/contact", s.SearchContact)
+	mux.HandleFunc("/api/search/contact/live/list", s.GetLiveFeedList)
+	mux.HandleFunc("/api/search/contact/live/replay", s.GetLiveFeedList)
+	mux.HandleFunc("/api/search/live/interaction", s.GetLiveInteraction)
 	mux.HandleFunc("/api/search/feed/search", s.SearchFeed)
 	mux.HandleFunc("/api/search/feed", s.GetFeedList)
 	mux.HandleFunc("/api/search/feed/profile", s.GetFeedProfile)
@@ -1143,6 +1246,9 @@ func (s *SearchService) RegisterRoutes(mux *http.ServeMux) {
 
 	// 兼容 /api/channels 路由 (WebSocket服务器原有的路由)
 	mux.HandleFunc("/api/channels/contact/search", s.SearchContact)
+	mux.HandleFunc("/api/channels/contact/live/list", s.GetLiveFeedList)
+	mux.HandleFunc("/api/channels/live/replay/list", s.GetLiveFeedList)
+	mux.HandleFunc("/api/channels/live/interaction", s.GetLiveInteraction)
 	mux.HandleFunc("/api/channels/feed/search", s.SearchFeed)
 	mux.HandleFunc("/api/channels/contact/feed/list", s.GetFeedList)
 	mux.HandleFunc("/api/channels/feed/profile", s.GetFeedProfile)

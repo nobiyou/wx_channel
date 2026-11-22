@@ -88,3 +88,19 @@ func TestLiteAppCommentRequestAcceptsLegacyHTTPAndCloudBodies(t *testing.T) {
 		}
 	}
 }
+
+func TestLiteAppFeedListAndProfileRequests(t *testing.T) {
+	for _, body := range []any{websocket.FeedListBody{Username: "user_a", NextMarker: "marker_a"}, json.RawMessage(`{"username":"user_a","next_marker":"marker_a"}`)} {
+		req, err := liteAppFeedListRequest(body)
+		if err != nil || req.Username != "user_a" || req.NextMarker != "marker_a" {
+			t.Fatalf("feed list request decoding failed: %v, req: %+v", err, req)
+		}
+	}
+
+	for _, body := range []any{websocket.FeedProfileBody{ObjectID: "obj_1", NonceID: "nonce_1"}, json.RawMessage(`{"object_id":"obj_1","nonce_id":"nonce_1"}`)} {
+		req, err := liteAppFeedProfileRequest(body)
+		if err != nil || req.ObjectID != "obj_1" || req.NonceID != "nonce_1" {
+			t.Fatalf("feed profile request decoding failed: %v, req: %+v", err, req)
+		}
+	}
+}

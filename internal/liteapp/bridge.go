@@ -71,6 +71,10 @@ type Status struct {
 	SearchPages      int    `json:"search_pages"`
 	CommentsReady    bool   `json:"comments_ready"`
 	CommentPages     int    `json:"comment_pages"`
+	UserPageReady    bool   `json:"userpage_ready"`
+	UserPages        int    `json:"user_pages"`
+	DetailReady      bool   `json:"detail_ready"`
+	DetailPages      int    `json:"detail_pages"`
 }
 
 type Bridge struct {
@@ -109,8 +113,10 @@ func (b *Bridge) Snapshot() Status {
 		status.PageButtons = 0
 	}
 	b.mu.RUnlock()
-	status.SearchReady, status.SearchPages = b.search.available(false)
-	status.CommentsReady, status.CommentPages = b.search.available(true)
+	status.SearchReady, status.SearchPages = b.search.available(callSearch)
+	status.CommentsReady, status.CommentPages = b.search.available(callComments)
+	status.UserPageReady, status.UserPages = b.search.available(callUserPage)
+	status.DetailReady, status.DetailPages = b.search.available(callDetail)
 	return status
 }
 func (b *Bridge) state(state string) {
@@ -265,6 +271,8 @@ func (b *Bridge) consumeEvent(raw []byte) error {
 		Executions      int           `json:"executions"`
 		SearchReady     int           `json:"search_ready"`
 		CommentsReady   int           `json:"comments_ready"`
+		UserPageReady   int           `json:"userpage_ready"`
+		DetailReady     int           `json:"detail_ready"`
 		Error           string        `json:"error"`
 		ForceRedownload bool          `json:"force_redownload"`
 		Cancel          bool          `json:"cancel"`
@@ -319,10 +327,10 @@ func (b *Bridge) consumeEvent(raw []byte) error {
 		return nil
 	}
 	if event.Kind == "page_health" {
-		b.search.health(event.SearchReady, event.CommentsReady)
+		b.search.health(event.SearchReady, event.CommentsReady, event.UserPageReady, event.DetailReady)
 	}
 	if event.Kind != "ready" && (event.Kind == "detached" || event.Kind == "attach_failed" || event.Kind == "agent_error" || event.Kind == "capture_overflow" || event.Kind == "stopped" || event.Kind == "unsupported_runtime" || event.Kind == "unload_deferred") {
-		b.search.health(0, 0)
+		b.search.health(0, 0, 0, 0)
 	}
 	b.mu.Lock()
 	switch event.Kind {

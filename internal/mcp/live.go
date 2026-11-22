@@ -91,6 +91,11 @@ func (s *Server) callLive(ctx context.Context, key string, body any) (*mcp.CallT
 		if _, ok := page["object"]; !ok {
 			output, err = projectPage(page, "objectList", projectVideo, &warnings)
 		}
+	case "key:channels:live_feed_list":
+		output, err = projectPage(page, "object", projectLiveSession, &warnings)
+		if _, ok := page["object"]; !ok {
+			output, err = projectPage(page, "objectList", projectLiveSession, &warnings)
+		}
 	case "key:channels:fetch_feed_comment_list":
 		output, err = projectPage(page, "commentInfo", projectComment, &warnings)
 	default:
@@ -260,6 +265,40 @@ func mediaDuration(media map[string]any) any {
 		return seconds
 	}
 	return nil
+}
+
+func projectLiveSession(session map[string]any, warnings *[]string) map[string]any {
+	liveInfo := object(session["liveInfo"])
+	contact, desc := object(session["contact"]), object(session["objectDesc"])
+	author := text(contact, "nickname")
+	if author == "" {
+		author = text(session, "nickname")
+	}
+	media := map[string]any{}
+	if list, ok := desc["media"].([]any); ok && len(list) > 0 {
+		media = object(list[0])
+	}
+	hasReplay := len(media) > 0 && text(media, "url") != ""
+	liveID := text(liveInfo, "liveId")
+	if liveID == "" {
+		liveID = text(session, "id")
+	}
+	return map[string]any{
+		"live_id":          liveID,
+		"object_id":        text(session, "id", "objectId"),
+		"nonce_id":         text(session, "objectNonceId", "nonceId"),
+		"title":            boundedText(text(desc, "description"), warnings),
+		"author":           boundedText(author, warnings),
+		"author_id":        text(contact, "username"),
+		"start_time":       unixTimestamp(liveInfo, "startTime"),
+		"end_time":         unixTimestamp(liveInfo, "endTime"),
+		"duration_seconds": mediaDuration(media),
+		"online_count":     number(liveInfo, "participantCount", "onlineCount", "totalViewerCount"),
+		"like_count":       number(liveInfo, "likeCount"),
+		"has_replay":       hasReplay,
+		"resolution":       text(media, "videoResolution"),
+		"cover_url":        safePublicURL(text(media, "thumbUrl", "coverUrl")),
+	}
 }
 
 func projectComment(comment map[string]any, warnings *[]string) map[string]any {

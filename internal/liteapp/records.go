@@ -134,6 +134,33 @@ func decodeFeed(feed map[string]any, observed time.Time) *database.BrowseRecord 
 		for _, pair := range [][3]string{{"likeCount", "like_count", "likeCount"}, {"commentCount", "comment_count", "commentCount"}, {"favCount", "fav_count", "favCount"}, {"forwardCount", "forward_count", "forwardCount"}} {
 			metrics[pair[0]] = first(feed, pair[1], pair[2])
 		}
+		nonceID := textValue(first(feed, "object_nonce_id", "objectNonceId", "nonceId"))
+		authorAvatar := textValue(first(contact, "head_url", "headUrl", "avatar"))
+		authorSignature := textValue(first(contact, "signature", "desc"))
+		authorAuth := textValue(first(contact, "auth_profession", "authProfession", "auth_info", "authInfo"))
+		extTitle, extURL := "", ""
+		if ext, ok := first(desc, "ext_reading", "extReading").(map[string]any); ok {
+			extTitle = textValue(first(ext, "title", "title_str"))
+			extURL = textValue(first(ext, "url", "link", "url_str"))
+		}
+		musicName, musicSinger, musicURL := "", "", ""
+		if audio, ok := first(desc, "audio_info", "audioInfo").(map[string]any); ok {
+			musicName = textValue(first(audio, "song_name", "songName", "name", "title"))
+			musicSinger = textValue(first(audio, "author", "singer", "artist"))
+			musicURL = textValue(first(audio, "audio_url", "audioUrl", "url"))
+		}
+		var topics []string
+		if rawTopics, ok := first(desc, "topic", "topics").([]any); ok {
+			for _, t := range rawTopics {
+				if topicMap, ok := t.(map[string]any); ok {
+					if name := textValue(first(topicMap, "topic", "name", "title")); name != "" {
+						topics = append(topics, name)
+					}
+				} else if str := textValue(t); str != "" {
+					topics = append(topics, str)
+				}
+			}
+		}
 		return &database.BrowseRecord{
 			ID: id, Title: textValue(desc["description"]), Author: textValue(contact["nickname"]),
 			AuthorID: textValue(first(contact, "username", "user_name")),
@@ -145,6 +172,16 @@ func decodeFeed(feed map[string]any, observed time.Time) *database.BrowseRecord 
 			LikeCount: number(metrics["likeCount"]), CommentCount: number(metrics["commentCount"]),
 			FavCount: number(metrics["favCount"]), ForwardCount: number(metrics["forwardCount"]),
 			MetricsSnapshot: database.CaptureVideoMetrics(metrics, "wechat_api", observed),
+			NonceID:         nonceID,
+			AuthorAvatar:    authorAvatar,
+			AuthorSignature: authorSignature,
+			AuthorAuthInfo:  authorAuth,
+			ExtReadingTitle: extTitle,
+			ExtReadingURL:   extURL,
+			MusicName:       musicName,
+			MusicSinger:     musicSinger,
+			MusicURL:        musicURL,
+			Topics:          topics,
 		}
 	}
 	return nil

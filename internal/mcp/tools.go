@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"wx_channel/internal/handlers"
 	"wx_channel/internal/websocket"
 )
 
@@ -65,6 +66,13 @@ type shareLinkInput struct {
 	URL string `json:"url" jsonschema:"supported WeChat Channels share URL"`
 }
 
+type listChannelLiveReplaysInput struct {
+	Username   string `json:"username" jsonschema:"video account username or finder id"`
+	NextMarker string `json:"next_marker,omitempty" jsonschema:"continuation marker returned by the previous page"`
+}
+
+type getChannelLiveInteractionInput struct{}
+
 type downloadVideoForAnalysisInput struct {
 	RecordID string `json:"record_id" jsonschema:"browse record id from list_local_videos; the download URL is read from wx_channel storage"`
 }
@@ -116,6 +124,14 @@ func registerTools(s *Server) {
 		Name:        "resolve_channel_share_link",
 		Description: "Resolve a supported WeChat Channels share link into safe live metadata.",
 	}, s.resolveChannelShareLink)
+	registerReadTool(s, &mcp.Tool{
+		Name:        "list_channel_live_replays",
+		Description: "List historical live sessions and replays for a WeChat Channels account with viewer count, duration, and replay availability.",
+	}, s.listChannelLiveReplays)
+	registerReadTool(s, &mcp.Tool{
+		Name:        "get_channel_live_interaction",
+		Description: "Read real-time interaction metrics (online viewer count, like count, recent danmaku messages) for the currently active live room.",
+	}, s.getChannelLiveInteraction)
 }
 
 func (s *Server) getRuntimeStatus(context.Context, *mcp.CallToolRequest, emptyInput) (*mcp.CallToolResult, map[string]any, error) {
@@ -367,4 +383,37 @@ func isSharedFeedURL(raw string) bool {
 	}
 	return strings.EqualFold(parsed.Hostname(), "channels.weixin.qq.com") &&
 		strings.TrimRight(parsed.Path, "/") == "/finder-preview/pages/sph"
+}
+
+func (s *Server) listChannelLiveReplays(ctx context.Context, _ *mcp.CallToolRequest, input listChannelLiveReplaysInput) (*mcp.CallToolResult, map[string]any, error) {
+	if err := validateLiveFields(input.NextMarker, input.Username); err != nil {
+		return nil, nil, err
+	}
+	username := strings.TrimSpace(input.Username)
+	if username == "" {
+		return nil, nil, errors.New("invalid_argument: username is required")
+	}
+	return s.callLive(ctx, "key:channels:live_feed_list", websocket.FeedListBody{
+		Username: username, NextMarker: strings.TrimSpace(input.NextMarker),
+	})
+}
+
+func (s *Server) getChannelLiveInteraction(ctx context.Context, _ *mcp.CallToolRequest, _ getChannelLiveInteractionInput) (*mcp.CallToolResult, map[string]any, error) {
+	snapshot := handlers.GetLatestLiveInteraction()
+	if snapshot == nil {
+		return nil, nil, failure("no_ready_client")
+	}
+	data := map[string]any{
+		"live_id":      snapshot.LiveID,
+		"anchor":       snapshot.Anchor,
+		"title":        snapshot.Title,
+		"status":       snapshot.Status,
+		"online_count": snapshot.OnlineCount,
+		"like_count":   snapshot.LikeCount,
+		"viewer_count": snapshot.ViewerCount,
+		"goods_list":   snapshot.GoodsList,
+		"messages":     snapshot.Messages,
+		"updated_at":   snapshot.UpdatedAt.Format(time.RFC3339),
+	}
+	return nil, envelope("live_interaction", "live", data, nil), nil
 }

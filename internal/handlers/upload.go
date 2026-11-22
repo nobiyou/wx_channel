@@ -375,6 +375,9 @@ func (h *UploadHandler) Handle(Conn *SunnyNet.HttpConn) bool {
 	if h.HandleDownloadLive(Conn) {
 		return true
 	}
+	if h.HandleLiveInteraction(Conn) {
+		return true
+	}
 	if h.HandleDownloadVideo(Conn) {
 		return true
 	}

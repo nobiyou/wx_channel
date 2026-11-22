@@ -13,7 +13,7 @@ func TestSearchPrivatePipePreservesRequestAndCorrelatesResponse(t *testing.T) {
 	bridge := New(Options{}, nil)
 	commands := make(chan searchCommand, 8)
 	bridge.search.start(func(value any) error { commands <- value.(searchCommand); return nil })
-	bridge.search.health(1, 0)
+	bridge.search.health(1, 0, 0, 0)
 	defer bridge.search.stop()
 	const raw = `{"errCode":0,"data":{"objectList":[{"id":"18446744073709551615"}]}}`
 	result := make(chan string, 1)
@@ -55,7 +55,7 @@ func TestSearchCancellationAndHelperLossReleasePendingCalls(t *testing.T) {
 			bridge := New(Options{}, nil)
 			commands := make(chan searchCommand, 8)
 			bridge.search.start(func(value any) error { commands <- value.(searchCommand); return nil })
-			bridge.search.health(1, 0)
+			bridge.search.health(1, 0, 0, 0)
 			defer bridge.search.stop()
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -72,7 +72,7 @@ func TestSearchCancellationAndHelperLossReleasePendingCalls(t *testing.T) {
 			if mode == "cancel" {
 				cancel()
 			} else {
-				bridge.search.health(0, 0)
+				bridge.search.health(0, 0, 0, 0)
 			}
 			select {
 			case err := <-result:
@@ -101,7 +101,7 @@ func TestSearchRejectsUnavailableAndInvalidRequests(t *testing.T) {
 		t.Fatal("disabled search was callable")
 	}
 	bridge.search.start(func(any) error { t.Fatal("invalid request reached the helper"); return nil })
-	bridge.search.health(1, 0)
+	bridge.search.health(1, 0, 0, 0)
 	defer bridge.search.stop()
 	for _, request := range []SearchRequest{{Keyword: "", Type: 1}, {Keyword: "x", Type: 2}, {Keyword: strings.Repeat("x", 101), Type: 3}, {Keyword: "x", Type: 1, NextMarker: strings.Repeat("x", 8193)}} {
 		if _, err := bridge.Search(context.Background(), request, time.Second); err == nil {
@@ -123,7 +123,7 @@ func TestSearchCancelledBeforeDeliveryNeverReturnsSuccess(t *testing.T) {
 			}
 			return nil
 		})
-		bridge.search.health(1, 0)
+		bridge.search.health(1, 0, 0, 0)
 		_, err := bridge.Search(ctx, SearchRequest{Keyword: "测试", Type: 3}, time.Second)
 		cancel()
 		if !errors.Is(err, context.Canceled) {
@@ -136,7 +136,7 @@ func TestSearchBoundsConcurrencyAndCorrelatesOutOfOrderResults(t *testing.T) {
 	bridge := New(Options{}, nil)
 	commands := make(chan searchCommand, 8)
 	bridge.search.start(func(value any) error { commands <- value.(searchCommand); return nil })
-	bridge.search.health(2, 0)
+	bridge.search.health(2, 0, 0, 0)
 	defer bridge.search.stop()
 	type outcome struct {
 		keyword, raw string
@@ -178,10 +178,62 @@ func TestSearchBoundsConcurrencyAndCorrelatesOutOfOrderResults(t *testing.T) {
 	bridge.search.mu.Lock()
 	bridge.search.seen = time.Now().Add(-11 * time.Second)
 	bridge.search.mu.Unlock()
-	if ready, _ := bridge.search.available(false); ready {
+	if ready, _ := bridge.search.available(callSearch); ready {
 		t.Fatal("expired page health advertised readiness")
 	}
 	if _, err := bridge.Search(context.Background(), SearchRequest{Keyword: "stale", Type: 1}, time.Second); !errors.Is(err, ErrSearchUnavailable) {
 		t.Fatal("stale page accepted a search")
+	}
+}
+
+func TestUserPageAndFeedProfileUseDedicatedReadinessAndTransport(t *testing.T) {
+	bridge := New(Options{}, nil)
+	commands := make(chan searchCommand, 8)
+	bridge.search.start(func(value any) error {
+		cmd := value.(searchCommand)
+		commands <- cmd
+		if cmd.UserPage != nil {
+			bridge.search.complete(cmd.RequestID, `{"errCode":0,"data":{"objectList":[{"id":"101"}]}}`, "")
+		} else if cmd.FeedProfile != nil {
+			bridge.search.complete(cmd.RequestID, `{"errCode":0,"data":{"object":{"id":"202"}}}`, "")
+		}
+		return nil
+	})
+	defer bridge.search.stop()
+
+	// Initially unavailable
+	if _, err := bridge.UserPage(context.Background(), UserPageRequest{Username: "user1"}, time.Second); !errors.Is(err, ErrUserPageUnavailable) {
+		t.Fatalf("expected ErrUserPageUnavailable, got %v", err)
+	}
+	if _, err := bridge.FeedProfile(context.Background(), FeedProfileRequest{ObjectID: "202"}, time.Second); !errors.Is(err, ErrDetailUnavailable) {
+		t.Fatalf("expected ErrDetailUnavailable, got %v", err)
+	}
+
+	// Make user page ready only
+	bridge.search.health(0, 0, 1, 0)
+	userRes, err := bridge.UserPage(context.Background(), UserPageRequest{Username: "user1", NextMarker: "next1"}, time.Second)
+	if err != nil {
+		t.Fatalf("UserPage failed: %v", err)
+	}
+	if !strings.Contains(string(userRes), `"101"`) {
+		t.Fatalf("unexpected userRes: %s", string(userRes))
+	}
+	cmd := <-commands
+	if cmd.UserPage == nil || cmd.UserPage.Username != "user1" || cmd.UserPage.NextMarker != "next1" {
+		t.Fatalf("unexpected command: %+v", cmd)
+	}
+
+	// Make detail ready only
+	bridge.search.health(0, 0, 0, 1)
+	profileRes, err := bridge.FeedProfile(context.Background(), FeedProfileRequest{ObjectID: "202", NonceID: "nonce2"}, time.Second)
+	if err != nil {
+		t.Fatalf("FeedProfile failed: %v", err)
+	}
+	if !strings.Contains(string(profileRes), `"202"`) {
+		t.Fatalf("unexpected profileRes: %s", string(profileRes))
+	}
+	cmd = <-commands
+	if cmd.FeedProfile == nil || cmd.FeedProfile.ObjectID != "202" || cmd.FeedProfile.NonceID != "nonce2" {
+		t.Fatalf("unexpected command: %+v", cmd)
 	}
 }

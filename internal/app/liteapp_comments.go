@@ -30,6 +30,26 @@ func liteAppCommentListRequest(body interface{}) (liteapp.CommentListRequest, er
 	return request, err
 }
 
+func liteAppFeedListRequest(body interface{}) (liteapp.UserPageRequest, error) {
+	var request liteapp.UserPageRequest
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return request, err
+	}
+	err = json.Unmarshal(raw, &request)
+	return request, err
+}
+
+func liteAppFeedProfileRequest(body interface{}) (liteapp.FeedProfileRequest, error) {
+	var request liteapp.FeedProfileRequest
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return request, err
+	}
+	err = json.Unmarshal(raw, &request)
+	return request, err
+}
+
 func liteAppCall(ctx context.Context, bridge *liteapp.Bridge, key string, body interface{}, timeout time.Duration) (json.RawMessage, error) {
 	switch key {
 	case "key:channels:contact_list":
@@ -45,6 +65,20 @@ func liteAppCall(ctx context.Context, bridge *liteapp.Bridge, key string, body i
 			return nil, err
 		}
 		raw, err := bridge.CommentList(ctx, request, timeout)
+		return json.RawMessage(raw), err
+	case "key:channels:feed_list":
+		request, err := liteAppFeedListRequest(body)
+		if err != nil {
+			return nil, err
+		}
+		raw, err := bridge.UserPage(ctx, request, timeout)
+		return json.RawMessage(raw), err
+	case "key:channels:feed_profile", "key:channels:shared_feed_profile", "key:channels:shared_feed_resolve":
+		request, err := liteAppFeedProfileRequest(body)
+		if err != nil {
+			return nil, err
+		}
+		raw, err := bridge.FeedProfile(ctx, request, timeout)
 		return json.RawMessage(raw), err
 	default:
 		return nil, websocket.ErrNoReadyClient

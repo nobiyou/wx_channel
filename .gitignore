@@ -48,6 +48,9 @@ tools/python/
 /build/
 /dist/
 .worktrees/
+release/*-*
+environment-report-*.json
+config *.yaml
 
 # ==================== 临时文件 ====================
 # 临时文件
@@ -165,6 +168,14 @@ scripts/*
 !scripts/switch-insight-data-plane-admin.ps1
 !scripts/switch-insight-data-plane-admin.cmd
 !scripts/insight_data_plane_script_test.go
+!scripts/crawl_author.py
+!scripts/crawl-author.ps1
+!scripts/crawl_comments.py
+!scripts/crawl-comments.ps1
+!scripts/test_crawl_comments.py
+!scripts/crawl_live.py
+!scripts/crawl-live.ps1
+!scripts/test_crawl_live.py
 
 # 测试文件应纳入版本控制（单元测试是源码的一部分）
 

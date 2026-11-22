@@ -1,6 +1,6 @@
 (function (root) {
   'use strict';
-  const version = 11, key = '__wxChannelLiteAppPage';
+  const version = 12, key = '__wxChannelLiteAppPage';
   if (root[key]?.version === version) return;
   root[key]?.dispose();
   const document = root.document;
@@ -76,13 +76,30 @@
       author: feed ? String(feed.contact?.nickname || '').slice(0,120) : '', source_url: route.url };
   }
   function snapshot(feed) {
-    const media = feed.objectDesc.media[0], part = {};
+    const media = feed?.objectDesc?.media?.[0] || {}, part = {};
     for (const name of ['url', 'urlToken', 'decodeKey', 'videoPlayLen', 'width', 'height', 'fileSize', 'cdnFileSize', 'thumbUrl', 'coverUrl', 'fullUrl', 'fullURL', 'fullThumbUrl', 'fullWidth', 'fullHeight', 'fullFileSize', 'spec']) {
       if (media[name] !== undefined) part[name] = media[name];
     }
     part.thumbUrl = media.thumbUrl || media.coverUrl || feed.thumbUrl || feed.coverUrl || '';
-    const value = { id: feed.id, contact: { nickname: feed.contact?.nickname || '', username: feed.contact?.username || '' },
-      objectDesc: { mediaType: 4, description: feedTitle(feed), media: [part] } };
+    const contact = {
+      nickname: feed.contact?.nickname || '',
+      username: feed.contact?.username || '',
+      headUrl: feed.contact?.headUrl || feed.contact?.head_url || '',
+      signature: feed.contact?.signature || feed.contact?.desc || ''
+    };
+    if (feed.contact?.authInfo) contact.authInfo = feed.contact.authInfo;
+    if (feed.contact?.authProfession) contact.authProfession = feed.contact.authProfession;
+    if (feed.contact?.coverImgUrl || feed.contact?.cover_img_url) contact.coverImgUrl = feed.contact.coverImgUrl || feed.contact.cover_img_url;
+
+    const objectDesc = { mediaType: 4, description: feedTitle(feed), media: [part] };
+    if (feed.objectDesc?.extReading) objectDesc.extReading = feed.objectDesc.extReading;
+    else if (feed.objectDesc?.ext_reading) objectDesc.extReading = feed.objectDesc.ext_reading;
+    if (feed.objectDesc?.topic) objectDesc.topic = feed.objectDesc.topic;
+    else if (feed.objectDesc?.topics) objectDesc.topic = feed.objectDesc.topics;
+    if (feed.objectDesc?.audioInfo) objectDesc.audioInfo = feed.objectDesc.audioInfo;
+    else if (feed.objectDesc?.audio_info) objectDesc.audioInfo = feed.objectDesc.audio_info;
+
+    const value = { id: feed.id, contact, objectDesc };
     for (const name of ['likeCount', 'commentCount', 'favCount', 'forwardCount', 'createtime']) {
       if (feed[name] !== undefined) value[name] = feed[name];
     }
@@ -100,6 +117,10 @@
     const selectedPage = pageKey(), selectedID = feed.id, details = batch.describe(snapshot(feed));
     const home = root.__wxChannelLiteAppRoute.resolve(root.location).page === 'home';
     const tabName = home ? document.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.trim().slice(0,16) : '';
+    let description = tabName ? '可下载当前' + tabName + '视频' : '';
+    const audio = feed.objectDesc?.audioInfo || feed.objectDesc?.audio_info;
+    const song = audio?.songName || audio?.song_name || audio?.name;
+    if (song) description += (description ? ' · ' : '') + '🎵 原声: ' + String(song).slice(0, 24);
     menuFeed = selectedID; menuPage = selectedPage;
     function current() { const active = selection().feed; return pageKey() === selectedPage && active?.id === selectedID ? active : null; }
     function download(action, fileFormat = '') {
@@ -108,7 +129,7 @@
       else refresh();
     }
     menu = ui.showOptions({ ...details, anchor: button, trustedOnly: true,
-      title: tabName ? tabName + ' 下载选项' : '下载选项', description: tabName ? '可下载当前' + tabName + '视频' : '',
+      title: tabName ? tabName + ' 下载选项' : '下载选项', description,
       onVideo: spec => download('video', spec?.fileFormat || details.primaryFormat),
       onCover: () => download('cover'),
       onExport() {

@@ -18,14 +18,14 @@ func TestCommentsUseExistingPrivateCallTransportAndSeparateReadiness(t *testing.
 		return nil
 	})
 	defer bridge.search.stop()
-	bridge.search.health(0, 1)
+	bridge.search.health(0, 1, 0, 0)
 	if _, err := bridge.Search(context.Background(), SearchRequest{Keyword: "测试", Type: 1}, time.Second); !errors.Is(err, ErrSearchUnavailable) {
 		t.Fatal("comments advertised search capability")
 	}
 	if _, err := bridge.CommentList(context.Background(), CommentListRequest{ObjectID: "18446744073709551615", NonceID: "nonce"}, time.Second); err != nil {
 		t.Fatal(err)
 	}
-	bridge.search.health(1, 0)
+	bridge.search.health(1, 0, 0, 0)
 	if _, err := bridge.CommentList(context.Background(), CommentListRequest{ObjectID: "1", NonceID: "nonce"}, time.Second); !errors.Is(err, ErrCommentsUnavailable) {
 		t.Fatal("search advertised comment capability")
 	}

@@ -126,3 +126,74 @@ func TestConsumeDoesNotExposeRawPayloadOnError(t *testing.T) {
 		t.Fatal("missing safe protocol error")
 	}
 }
+
+func TestDecodeNativeResponseEnrichedMetadata(t *testing.T) {
+	enrichedResponse := `{
+		"data": {
+			"object": [{
+				"id": 18446744073709551615,
+				"object_nonce_id": "nonce_xyz_123",
+				"contact": {
+					"nickname": "测试作者",
+					"username": "finder-test",
+					"head_url": "https://example.com/avatar.jpg",
+					"signature": "这是一条作者个性签名",
+					"auth_profession": "微信认证知名博主"
+				},
+				"object_desc": {
+					"media_type": 4,
+					"description": "测试视频与扩展字段",
+					"media": [{
+						"url": "https://example.com/video?x=1",
+						"url_token": "&token=fixture",
+						"decode_key": 18446744073709551614,
+						"video_play_len": 15,
+						"file_size": 2048,
+						"width": 1080,
+						"height": 1920
+					}],
+					"ext_reading": {
+						"title": "深度图文解读文章",
+						"url": "https://mp.weixin.qq.com/s/article_123"
+					},
+					"audio_info": {
+						"song_name": "经典背景音乐",
+						"author": "著名音乐人",
+						"audio_url": "https://example.com/bgm.mp3"
+					},
+					"topic": [
+						{"topic": "视频号精选"},
+						{"name": "科技数码"}
+					]
+				}
+			}]
+		}
+	}`
+
+	records, err := DecodeResponse(enrichedResponse, time.Now())
+	if err != nil || len(records) != 1 {
+		t.Fatalf("records=%d err=%v", len(records), err)
+	}
+	r := records[0]
+	if r.NonceID != "nonce_xyz_123" {
+		t.Errorf("expected NonceID nonce_xyz_123, got %s", r.NonceID)
+	}
+	if r.AuthorAvatar != "https://example.com/avatar.jpg" {
+		t.Errorf("expected AuthorAvatar https://example.com/avatar.jpg, got %s", r.AuthorAvatar)
+	}
+	if r.AuthorSignature != "这是一条作者个性签名" {
+		t.Errorf("expected AuthorSignature 这是一条作者个性签名, got %s", r.AuthorSignature)
+	}
+	if r.AuthorAuthInfo != "微信认证知名博主" {
+		t.Errorf("expected AuthorAuthInfo 微信认证知名博主, got %s", r.AuthorAuthInfo)
+	}
+	if r.ExtReadingTitle != "深度图文解读文章" || r.ExtReadingURL != "https://mp.weixin.qq.com/s/article_123" {
+		t.Errorf("expected ExtReading 深度图文解读文章 / https://mp.weixin.qq.com/s/article_123, got %s / %s", r.ExtReadingTitle, r.ExtReadingURL)
+	}
+	if r.MusicName != "经典背景音乐" || r.MusicSinger != "著名音乐人" || r.MusicURL != "https://example.com/bgm.mp3" {
+		t.Errorf("expected Music 经典背景音乐 / 著名音乐人 / https://example.com/bgm.mp3, got %s / %s / %s", r.MusicName, r.MusicSinger, r.MusicURL)
+	}
+	if len(r.Topics) != 2 || r.Topics[0] != "视频号精选" || r.Topics[1] != "科技数码" {
+		t.Errorf("expected Topics [视频号精选 科技数码], got %v", r.Topics)
+	}
+}

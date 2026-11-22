@@ -101,3 +101,46 @@ test('search remains usable under a different Finder application ID', async () =
     await settle(); assert.equal(calls.length,1);
   }
 });
+
+test('native user_page and feed_profile use dynamically discovered methods and correct payloads', async () => {
+  const userPageCalls = [];
+  const feedProfileCalls = [];
+  const env = environment({
+    async finderUserPage(payload) {
+      userPageCalls.push(payload);
+      return { errCode: 0, data: { objectList: [{ id: 'feed-user-1' }] } };
+    },
+    async finderGetCommentDetail(payload) {
+      feedProfileCalls.push(payload);
+      return { errCode: 0, data: { object: { id: 'feed-detail-1' } } };
+    }
+  });
+
+  const tick = env.api.tick([
+    { request_id: 'up-1', user_page: { username: 'user_v_test', next_marker: encodeURIComponent('up-cursor') }, timeout_ms: 1000 },
+    { request_id: 'fp-1', feed_profile: { object_id: 'feed-detail-1', nonce_id: 'nonce-fp-1' }, timeout_ms: 1000 }
+  ], []);
+
+  assert.equal(tick.userpage_ready, true);
+  assert.equal(tick.detail_ready, true);
+  await settle();
+
+  assert.equal(userPageCalls.length, 1);
+  assert.equal(userPageCalls[0].username, 'user_v_test');
+  assert.equal(userPageCalls[0].lastBuffer, 'up-cursor');
+  assert.ok(userPageCalls[0].finderBasereq);
+
+  assert.equal(feedProfileCalls.length, 1);
+  assert.equal(feedProfileCalls[0].objectId, 'feed-detail-1');
+  assert.equal(feedProfileCalls[0].objectNonceId, 'nonce-fp-1');
+  assert.ok(feedProfileCalls[0].finderBasereq);
+
+  const r1 = env.api.tick([], []).responses;
+  const r2 = env.api.tick([], []).responses;
+  const responses = [...r1, ...r2];
+  assert.equal(responses.length, 2);
+  const upResp = responses.find(r => r.request_id === 'up-1');
+  const fpResp = responses.find(r => r.request_id === 'fp-1');
+  assert.ok(upResp && JSON.parse(upResp.raw).data.objectList[0].id === 'feed-user-1');
+  assert.ok(fpResp && JSON.parse(fpResp.raw).data.object.id === 'feed-detail-1');
+});
