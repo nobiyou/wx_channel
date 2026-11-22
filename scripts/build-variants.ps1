@@ -272,7 +272,12 @@ try {
     )) {
         $stalePath = Join-Path $releaseDir $staleItem
         if (Test-Path $stalePath) {
-            Remove-Item $stalePath -Force
+            try {
+                Remove-Item $stalePath -Force -ErrorAction Stop
+            } catch {
+                $backupOld = "$stalePath.old_$([guid]::NewGuid().ToString('n').Substring(0,8))"
+                Move-Item $stalePath $backupOld -Force -ErrorAction SilentlyContinue
+            }
         }
     }
 
