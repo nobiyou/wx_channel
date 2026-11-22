@@ -233,6 +233,12 @@ func UpdateLiveInteraction(snapshot *LiveInteractionSnapshot) []LiveMessage {
 		snapshot.UpdatedAt = time.Now()
 	}
 
+	// 观众视角观看他人直播时，微信响应不包含实时在线人数（仅主播可见），
+	// 若 OnlineCount 等于 ViewerCount 或为 0，视为无公开在线数据，重置为 0
+	if snapshot.OnlineCount > 0 && snapshot.ViewerCount > 0 && snapshot.OnlineCount == snapshot.ViewerCount {
+		snapshot.OnlineCount = 0
+	}
+
 	isSameLive := liveLatestState != nil && (liveLatestState.LiveID == snapshot.LiveID ||
 		(strings.HasPrefix(liveLatestState.LiveID, "live_") && !strings.HasPrefix(snapshot.LiveID, "live_") &&
 			(snapshot.Anchor == liveLatestState.Anchor || liveLatestState.Anchor == "" || snapshot.Anchor == "")))
@@ -242,7 +248,9 @@ func UpdateLiveInteraction(snapshot *LiveInteractionSnapshot) []LiveMessage {
 		liveMessageSeen = make(map[string]struct{})
 	} else {
 		// 保留并继承先前已捕获的有效统计与元数据，防止某次同步瞬时空缺覆盖有效值
-		if snapshot.OnlineCount == 0 && liveLatestState.OnlineCount > 0 {
+		if snapshot.OnlineCount == 0 && liveLatestState.OnlineCount > 0 &&
+			liveLatestState.OnlineCount != snapshot.ViewerCount &&
+			liveLatestState.OnlineCount != liveLatestState.ViewerCount {
 			snapshot.OnlineCount = liveLatestState.OnlineCount
 		}
 		if snapshot.LikeCount == 0 && liveLatestState.LikeCount > 0 {
@@ -390,7 +398,7 @@ func (h *UploadHandler) HandleLiveInteraction(conn *SunnyNet.HttpConn) bool {
 			lastStatsMu.Unlock()
 
 			onlineDisplay := "-(仅主播可见)"
-			if snapshot.OnlineCount > 0 {
+			if snapshot.OnlineCount > 0 && snapshot.OnlineCount != snapshot.ViewerCount {
 				onlineDisplay = fmt.Sprintf("%d", snapshot.OnlineCount)
 			}
 			utils.Info("[直播互动] 状态数据: 场次=%s 观看=%d 点赞=%d 热度=%d 在线=%s 分享=%d 带货=%d",

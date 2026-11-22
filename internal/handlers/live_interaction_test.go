@@ -185,6 +185,39 @@ func TestLiveInteraction_AudienceViewerCountDoesNotFakeOnlineCount(t *testing.T)
 	}
 }
 
+func TestLiveInteraction_EqualOnlineAndViewerCountResetsOnlineToZero(t *testing.T) {
+	ResetLiveInteraction()
+
+	// 模拟微信响应中，观众端未提供真实在线人数，第三方数据或旧逻辑将 participantCount=1871 错误当成在线人数传入
+	snapshot := &LiveInteractionSnapshot{
+		LiveID:       "2079009522389303540",
+		Anchor:       "老白-逆水寒-王者世界",
+		Title:        "王者千分局教学",
+		Status:       "living",
+		ViewerCount:  1871,
+		OnlineCount:  1871, // 传入与观看人数相同的数值
+		Heat:         66,
+		ShareCount:   4,
+		LikeCount:    2211,
+		ProductCount: 0,
+	}
+	UpdateLiveInteraction(snapshot)
+
+	state := GetLatestLiveInteraction()
+	if state == nil {
+		t.Fatal("expected non-nil state")
+	}
+	if state.ViewerCount != 1871 {
+		t.Fatalf("expected ViewerCount=1871, got %d", state.ViewerCount)
+	}
+	if state.OnlineCount != 0 {
+		t.Fatalf("expected OnlineCount=0 when it equals ViewerCount (audience view), got %d", state.OnlineCount)
+	}
+	if state.Heat != 66 || state.ShareCount != 4 || state.LikeCount != 2211 {
+		t.Fatalf("unexpected stats: heat=%d share=%d like=%d", state.Heat, state.ShareCount, state.LikeCount)
+	}
+}
+
 func TestLiveInteraction_MessageFormattingAndRealDataLog(t *testing.T) {
 	ResetLiveInteraction()
 

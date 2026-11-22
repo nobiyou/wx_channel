@@ -673,3 +673,51 @@ test('scanDOMLiveMessages handles fan badge with spaces, replies, and reservatio
   assert.equal(reserve.nickname, 'I**');
   assert.equal(reserve.content, '预约了下一场直播');
 });
+
+test('watching third-party live stream extracts 1871 viewers, 66 heat, 4 shares, 2211 likes, and sets onlineCount to 0', async () => {
+  const { sandbox, requests } = loadLive();
+
+  sandbox.document.mockQueryAll = (selector) => {
+    if (selector.includes('span, div')) {
+      return [
+        { textContent: '1871人看过 · 66热度', children: [] }
+      ];
+    }
+    if (selector.includes('button, [role="button"]')) {
+      return [
+        {
+          textContent: '4',
+          children: [],
+          getBoundingClientRect: () => ({ top: 720, left: 450, width: 30, height: 30 })
+        },
+        {
+          textContent: '2',
+          children: [],
+          getBoundingClientRect: () => ({ top: 720, left: 490, width: 30, height: 30 })
+        },
+        {
+          textContent: '2211',
+          children: [],
+          getBoundingClientRect: () => ({ top: 720, left: 540, width: 40, height: 30 })
+        }
+      ];
+    }
+    return [];
+  };
+
+  sandbox.__wx_channels_capture_live_data__('finderGetLiveInfo', {
+    liveInfo: { liveId: 'live-third-party-2079009522389303540', participantCount: 1871, totalViewerCount: 1871 },
+    bizUserInfo: { bizNickname: '老白-逆水寒-王者世界' },
+    liveCdnUrl: 'https://stream.example/third_party.flv'
+  });
+
+  const syncRequests = requests.filter(r => r.url.endsWith('/live_interaction'));
+  assert.ok(syncRequests.length >= 1);
+  const payload = JSON.parse(syncRequests[syncRequests.length - 1].options.body);
+
+  assert.equal(payload.viewerCount, 1871, 'viewerCount should be 1871');
+  assert.equal(payload.heat, 66, 'heat should be 66');
+  assert.equal(payload.onlineCount, 0, 'onlineCount should be 0 because spectator mode does not expose online viewers');
+  assert.equal(payload.shareCount, 4, 'shareCount should be 4');
+  assert.equal(payload.likeCount, 2211, 'likeCount should be 2211');
+});
