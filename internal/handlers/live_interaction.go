@@ -3,6 +3,7 @@ package handlers
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -69,9 +70,36 @@ func UpdateLiveInteraction(snapshot *LiveInteractionSnapshot) {
 		snapshot.UpdatedAt = time.Now()
 	}
 
-	if liveLatestState == nil || liveLatestState.LiveID != snapshot.LiveID {
+	isSameLive := liveLatestState != nil && (liveLatestState.LiveID == snapshot.LiveID ||
+		(strings.HasPrefix(liveLatestState.LiveID, "live_") && !strings.HasPrefix(snapshot.LiveID, "live_") &&
+			(snapshot.Anchor == liveLatestState.Anchor || liveLatestState.Anchor == "" || snapshot.Anchor == "")))
+
+	if !isSameLive {
 		liveMessageBuffer = make([]LiveMessage, 0, 500)
 		liveMessageSeen = make(map[string]struct{})
+	} else {
+		// 保留并继承先前已捕获的有效统计与元数据，防止某次同步瞬时空缺覆盖有效值
+		if snapshot.OnlineCount == 0 && liveLatestState.OnlineCount > 0 {
+			snapshot.OnlineCount = liveLatestState.OnlineCount
+		}
+		if snapshot.LikeCount == 0 && liveLatestState.LikeCount > 0 {
+			snapshot.LikeCount = liveLatestState.LikeCount
+		}
+		if snapshot.ViewerCount == 0 && liveLatestState.ViewerCount > 0 {
+			snapshot.ViewerCount = liveLatestState.ViewerCount
+		}
+		if snapshot.Anchor == "" && liveLatestState.Anchor != "" {
+			snapshot.Anchor = liveLatestState.Anchor
+		}
+		if snapshot.Title == "" && liveLatestState.Title != "" {
+			snapshot.Title = liveLatestState.Title
+		}
+		if snapshot.StreamURL == "" && liveLatestState.StreamURL != "" {
+			snapshot.StreamURL = liveLatestState.StreamURL
+		}
+		if len(snapshot.GoodsList) == 0 && len(liveLatestState.GoodsList) > 0 {
+			snapshot.GoodsList = liveLatestState.GoodsList
+		}
 	}
 
 	// 记录并去重消息

@@ -1648,17 +1648,17 @@ func (h *ScriptHandler) handleLivePageApis(path, content string) (string, bool) 
 		if !re.MatchString(content) {
 			return
 		}
-		replacement := `async ` + label + `($1){var __wx_live_result__=await(async()=>{$2})();try{if(typeof window.__wx_channels_capture_live_data__==="function"){window.__wx_channels_capture_live_data__("` + label + `",` + valueExpression + `);}}catch(__wx_live_capture_error__){}return __wx_live_result__;}async`
+		replacement := `async ` + label + `($1){var __wx_live_result__=await(async()=>{$2})();try{if(typeof window.__wx_channels_capture_live_data__==="function"){window.__wx_channels_capture_live_data__("` + label + `",` + valueExpression + `,$1);}}catch(__wx_live_capture_error__){}return __wx_live_result__;}async`
 		content = re.ReplaceAllString(content, replacement)
 		changed = true
 		utils.LogFileInfo("[直播页注入] ✅ 捕获 %s API", label)
 	}
 
-	wrap("finderGetCommentDetail", regexp.MustCompile(`(?s)async\s+finderGetCommentDetail\s*\(([^)]+)\)\s*\{(.*?)\}\s*async`), `__wx_live_result__&&__wx_live_result__.data`)
-	wrap("finderGetLiveInfo", regexp.MustCompile(`(?s)async\s+finderGetLiveInfo\s*\(([^)]+)\)\s*\{(.*?)\}\s*async`), `__wx_live_result__&&__wx_live_result__.data`)
-	wrap("joinLive", regexp.MustCompile(`(?s)async\s+joinLive\s*\(([^)]+)\)\s*\{(.*?)\}\s*async`), `__wx_live_result__&&__wx_live_result__.data`)
-	wrap("finderGetLiveMsg", regexp.MustCompile(`(?s)async\s+finderGetLiveMsg\s*\(([^)]+)\)\s*\{(.*?)\}\s*async`), `__wx_live_result__&&__wx_live_result__.data`)
-	wrap("getLiveMsg", regexp.MustCompile(`(?s)async\s+getLiveMsg\s*\(([^)]+)\)\s*\{(.*?)\}\s*async`), `__wx_live_result__&&__wx_live_result__.data`)
+	wrap("finderGetCommentDetail", regexp.MustCompile(`(?s)async\s+finderGetCommentDetail\s*\(([^)]+)\)\s*\{(.*?)\}\s*async`), `(__wx_live_result__&&__wx_live_result__.data)||__wx_live_result__`)
+	wrap("finderGetLiveInfo", regexp.MustCompile(`(?s)async\s+finderGetLiveInfo\s*\(([^)]+)\)\s*\{(.*?)\}\s*async`), `(__wx_live_result__&&__wx_live_result__.data)||__wx_live_result__`)
+	wrap("joinLive", regexp.MustCompile(`(?s)async\s+joinLive\s*\(([^)]+)\)\s*\{(.*?)\}\s*async`), `(__wx_live_result__&&__wx_live_result__.data)||__wx_live_result__`)
+	wrap("finderGetLiveMsg", regexp.MustCompile(`(?s)async\s+finderGetLiveMsg\s*\(([^)]+)\)\s*\{(.*?)\}\s*async`), `(__wx_live_result__&&__wx_live_result__.data)||__wx_live_result__`)
+	wrap("getLiveMsg", regexp.MustCompile(`(?s)async\s+getLiveMsg\s*\(([^)]+)\)\s*\{(.*?)\}\s*async`), `(__wx_live_result__&&__wx_live_result__.data)||__wx_live_result__`)
 	return content, changed
 }
 

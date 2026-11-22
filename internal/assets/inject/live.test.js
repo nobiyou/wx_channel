@@ -262,3 +262,75 @@ test('invalid SDK data remains waiting and a later valid update enables recordin
   assert.equal(button.textContent, '下载直播');
   assert.equal(sandbox.__wx_channels_live_runtime__.streamUrl, 'https://stream.example/recovered.flv');
 });
+
+test('live session ID and metadata persist without jittering across getLiveMsg poll cycles', async () => {
+  const { sandbox, requests } = loadLive();
+
+  // 1. Initial live info sets real live ID, title, and anchor
+  sandbox.__wx_channels_capture_live_data__('finderGetLiveInfo', {
+    liveInfo: { liveId: '1214318328468018881' },
+    liveDescription: '2026王者荣耀洲际争霸赛D3',
+    bizUserInfo: { bizNickname: 'KPL王者荣耀职业联赛' },
+    liveCdnUrl: 'https://stream.example/kpl.flv',
+  });
+
+  // 2. joinLive returns only SDK parameters without liveId - should NOT erase existing liveId/metadata
+  sandbox.__wx_channels_capture_live_data__('joinLive', {
+    liveSdkInfo: { sdkParams: Buffer.from(JSON.stringify({ channel_params: { cdn_trans_info: [{ url: 'https://stream.example/kpl.flv' }] } })).toString('base64') }
+  });
+
+  // 3. Repeated getLiveMsg polling cycles
+  sandbox.__wx_channels_capture_live_data__('getLiveMsg', {
+    onlineCount: 2500,
+    totalLikeCount: 68000,
+    msgList: [
+      { clientMsgId: 'msg-1', type: 1, content: '精彩！', nickname: '观众甲' },
+      { clientMsgId: 'msg-2', type: 2, likeCount: 5, nickname: '观众乙' }
+    ]
+  }, { liveId: '1214318328468018881' });
+
+  // Verify interaction sync payload sent to backend
+  const syncRequests = requests.filter(r => r.url.endsWith('/live_interaction'));
+  assert.ok(syncRequests.length >= 1, 'should have synced interaction');
+  const lastPayload = JSON.parse(syncRequests[syncRequests.length - 1].options.body);
+
+  assert.equal(lastPayload.liveId, '1214318328468018881', 'liveId must remain stable and not jitter into live_Date.now()');
+  assert.equal(lastPayload.anchor, 'KPL王者荣耀职业联赛');
+  assert.equal(lastPayload.title, '2026王者荣耀洲际争霸赛D3');
+  assert.equal(lastPayload.onlineCount, 2500, 'onlineCount should be extracted from getLiveMsg response');
+  assert.equal(lastPayload.likeCount, 68000, 'likeCount should be extracted from getLiveMsg response');
+  assert.equal(lastPayload.messages.length, 2);
+});
+
+test('liveId is extracted from getLiveMsg request when not present in response', async () => {
+  const { sandbox, requests } = loadLive();
+
+  // getLiveMsg called with request object containing liveId
+  sandbox.__wx_channels_capture_live_data__('getLiveMsg', {
+    msgList: [{ clientMsgId: 'm100', type: 1, content: '666', nickname: '老铁' }]
+  }, { liveId: 'room_998877' });
+
+  const syncRequests = requests.filter(r => r.url.endsWith('/live_interaction'));
+  assert.ok(syncRequests.length >= 1);
+  const payload = JSON.parse(syncRequests[syncRequests.length - 1].options.body);
+  assert.equal(payload.liveId, 'room_998877');
+  assert.equal(payload.messages.length, 1);
+});
+
+test('like count accumulates from like messages when API reports 0', async () => {
+  const { sandbox, requests } = loadLive();
+
+  sandbox.__wx_channels_capture_live_data__('getLiveMsg', {
+    onlineCount: 0,
+    likeCount: 0,
+    msgList: [
+      { clientMsgId: 'like-1', type: 2, likeCount: 8, nickname: '粉丝1' },
+      { clientMsgId: 'like-2', type: 2, count: 12, nickname: '粉丝2' }
+    ]
+  }, { liveId: 'room_test_likes' });
+
+  const syncRequests = requests.filter(r => r.url.endsWith('/live_interaction'));
+  assert.ok(syncRequests.length >= 1);
+  const payload = JSON.parse(syncRequests[syncRequests.length - 1].options.body);
+  assert.equal(payload.likeCount, 20, 'accumulated like count should be 8 + 12 = 20');
+});

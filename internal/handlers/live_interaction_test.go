@@ -65,3 +65,80 @@ func TestLiveInteractionStore(t *testing.T) {
 		t.Fatalf("expected 3 deduplicated messages, got %d", len(state.Messages))
 	}
 }
+
+func TestLiveInteraction_PreservesNonZeroStatsOnZeroSnapshot(t *testing.T) {
+	ResetLiveInteraction()
+
+	snapshot1 := &LiveInteractionSnapshot{
+		LiveID:      "1214318328468018881",
+		Anchor:      "KPL王者荣耀职业联赛",
+		Title:       "2026王者荣耀洲际争霸赛D3",
+		Status:      "living",
+		OnlineCount: 8888,
+		LikeCount:   66666,
+		ViewerCount: 50000,
+		Messages: []LiveMessage{
+			{ID: "m1", Type: "danmaku", Content: "冲冲冲"},
+		},
+	}
+	UpdateLiveInteraction(snapshot1)
+
+	// 第三次同步时，某些 API 响应未携带统计字段导致 OnlineCount=0, LikeCount=0
+	snapshot2 := &LiveInteractionSnapshot{
+		LiveID:      "1214318328468018881",
+		Anchor:      "KPL王者荣耀职业联赛",
+		OnlineCount: 0,
+		LikeCount:   0,
+		Messages: []LiveMessage{
+			{ID: "m2", Type: "danmaku", Content: "好球！"},
+		},
+	}
+	UpdateLiveInteraction(snapshot2)
+
+	state := GetLatestLiveInteraction()
+	if state.OnlineCount != 8888 || state.LikeCount != 66666 || state.ViewerCount != 50000 {
+		t.Fatalf("expected preserved non-zero stats, got online=%d like=%d viewer=%d",
+			state.OnlineCount, state.LikeCount, state.ViewerCount)
+	}
+	if state.Title != "2026王者荣耀洲际争霸赛D3" {
+		t.Fatalf("expected preserved title, got %s", state.Title)
+	}
+	if len(state.Messages) != 2 {
+		t.Fatalf("expected 2 messages, got %d", len(state.Messages))
+	}
+}
+
+func TestLiveInteraction_TransitionsFromFallbackID(t *testing.T) {
+	ResetLiveInteraction()
+
+	// 模拟首屏暂未解析出实时直播 ID，使用临时 fallback ID 同步
+	snapshot1 := &LiveInteractionSnapshot{
+		LiveID: "live_1795342478261",
+		Anchor: "KPL王者荣耀职业联赛",
+		Title:  "2026王者荣耀洲际争霸赛D3",
+		Status: "living",
+		Messages: []LiveMessage{
+			{ID: "m1", Type: "danmaku", Content: "加油"},
+		},
+	}
+	UpdateLiveInteraction(snapshot1)
+
+	// 后续 getLiveMsg 解析出真实 ID 1214318328468018881
+	snapshot2 := &LiveInteractionSnapshot{
+		LiveID:      "1214318328468018881",
+		Anchor:      "KPL王者荣耀职业联赛",
+		OnlineCount: 12000,
+		Messages: []LiveMessage{
+			{ID: "m2", Type: "danmaku", Content: "必胜"},
+		},
+	}
+	UpdateLiveInteraction(snapshot2)
+
+	state := GetLatestLiveInteraction()
+	if state.LiveID != "1214318328468018881" {
+		t.Fatalf("expected upgraded live ID, got %s", state.LiveID)
+	}
+	if len(state.Messages) != 2 {
+		t.Fatalf("expected messages to be preserved across fallback ID transition, got %d", len(state.Messages))
+	}
+}

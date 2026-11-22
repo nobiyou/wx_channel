@@ -20,7 +20,14 @@
   var state = window.__wx_channels_live_runtime__ = {
     profile: null,
     live: null,
+    liveId: '',
+    fallbackLiveId: '',
     streamUrl: '',
+    onlineCount: 0,
+    likeCount: 0,
+    viewerCount: 0,
+    accumulatedLikes: 0,
+    goodsList: [],
     button: null,
     statusNode: null,
     statusText: '',
@@ -213,11 +220,64 @@
     return '';
   }
 
+  function extractNumber() {
+    for (var i = 0; i < arguments.length; i++) {
+      var val = arguments[i];
+      if (val !== undefined && val !== null && val !== '') {
+        var n = Number(val);
+        if (!isNaN(n) && n >= 0) return n;
+      }
+    }
+    return null;
+  }
+
+  function parseCountNumber(text) {
+    if (!text) return 0;
+    var str = String(text).replace(/,/g, '').trim();
+    var match = str.match(/([\d.]+)\s*([万wW亿]?)/);
+    if (!match) return 0;
+    var num = parseFloat(match[1]);
+    if (isNaN(num)) return 0;
+    var unit = match[2];
+    if (unit === '万' || unit === 'w' || unit === 'W') {
+      num = Math.round(num * 10000);
+    } else if (unit === '亿') {
+      num = Math.round(num * 100000000);
+    }
+    return num;
+  }
+
+  function urlLiveId() {
+    try {
+      var search = window.location && window.location.search;
+      if (!search) return '';
+      var params = new URLSearchParams(search);
+      return firstText(
+        params.get('liveId'),
+        params.get('live_id'),
+        params.get('objectId'),
+        params.get('object_id'),
+        params.get('exportId'),
+        params.get('id')
+      );
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function fallbackLiveID() {
+    if (!state.fallbackLiveId) {
+      state.fallbackLiveId = 'live_' + Date.now();
+    }
+    return state.fallbackLiveId;
+  }
+
   function liveID() {
+    if (state.liveId) return state.liveId;
     var profile = asObject(state.profile);
     var live = asObject(state.live);
     var liveInfo = asObject(live.liveInfo || live.live || live.info);
-    return firstText(
+    var id = firstText(
       liveInfo.liveId,
       live.liveId,
       live.live_id,
@@ -225,8 +285,72 @@
       live.room_id,
       live.id,
       profile.id,
-      profile.objectId
-    ) || ('live_' + Date.now());
+      profile.objectId,
+      urlLiveId()
+    );
+    if (id) {
+      state.liveId = id;
+      return id;
+    }
+    return fallbackLiveID();
+  }
+
+  function domLiveStats() {
+    var result = { onlineCount: 0, viewerCount: 0, likeCount: 0 };
+    if (typeof document === 'undefined' || !document.querySelectorAll) return result;
+    try {
+      var statSelectors = [
+        '.host__info [class*="desc"]',
+        '.host__info [class*="count"]',
+        '.host__info [class*="viewer"]',
+        '.host__info [class*="sub"]',
+        '.host__info [class*="extra"]',
+        '[class*="LiveStat"]',
+        '[class*="live-stat"]',
+        '[class*="stat-box"]',
+        '[class*="stat_box"]',
+        '[class*="online-count"]',
+        '[class*="viewer-count"]',
+        '[class*="header"] [class*="count"]',
+        '[class*="header"] [class*="desc"]'
+      ];
+      for (var i = 0; i < statSelectors.length; i++) {
+        var nodes = document.querySelectorAll(statSelectors[i]);
+        for (var j = 0; j < nodes.length; j++) {
+          var t = nodes[j].textContent || '';
+          if (!t) continue;
+          if (/人在看|在线/i.test(t)) {
+            var n = parseCountNumber(t);
+            if (n > 0) result.onlineCount = Math.max(result.onlineCount, n);
+          } else if (/人看过|看过|观看/i.test(t)) {
+            var v = parseCountNumber(t);
+            if (v > 0) result.viewerCount = Math.max(result.viewerCount, v);
+          }
+        }
+      }
+
+      var likeSelectors = [
+        '[class*="like"] [class*="count"]',
+        '[class*="like-count"]',
+        '[class*="likeCount"]',
+        '[class*="like"] [class*="num"]',
+        '[class*="like-num"]',
+        '[class*="likeNum"]',
+        '[class*="bottom"] [class*="like"]',
+        '[class*="action"] [class*="like"]'
+      ];
+      for (var k = 0; k < likeSelectors.length; k++) {
+        var lNodes = document.querySelectorAll(likeSelectors[k]);
+        for (var m = 0; m < lNodes.length; m++) {
+          var lt = lNodes[m].textContent || '';
+          if (lt) {
+            var ln = parseCountNumber(lt);
+            if (ln > 0) result.likeCount = Math.max(result.likeCount, ln);
+          }
+        }
+      }
+    } catch (e) {}
+    return result;
   }
 
   function liveKey(value, stream) {
@@ -255,6 +379,16 @@
 
   function resetForNextLive() {
     rememberDownloadSession();
+    state.liveId = '';
+    state.fallbackLiveId = '';
+    state.accumulatedLikes = 0;
+    state.onlineCount = 0;
+    state.likeCount = 0;
+    state.viewerCount = 0;
+    state.goodsList = [];
+    interactionMessages = [];
+    interactionSeenMsgIds = Object.create(null);
+    pendingSyncMessages = [];
     state.detailsLogged = false;
     state.downloading = false;
     state.downloadId = '';
@@ -520,30 +654,50 @@
     }
   }
 
-  window.__wx_channels_capture_live_data__ = function (kind, raw) {
+  window.__wx_channels_capture_live_data__ = function (kind, raw, req) {
     var data = unwrap(raw);
+    var request = asObject(req);
     var extractedProfile = extractProfile(raw);
+
+    var stream = extractStream(raw);
+    updateLiveKey(kind, raw, stream);
+
+    // 1. Discover live ID from all available sources
+    var foundId = firstText(
+      data.liveId, data.live_id, data.roomId, data.room_id, data.id,
+      request.liveId, request.live_id, request.roomId, request.room_id, request.objectId, request.id
+    );
+    if (foundId) {
+      state.liveId = foundId;
+    }
+
     if (kind === 'finderGetCommentDetail') {
-      state.profile = extractedProfile;
+      if (extractedProfile && (extractedProfile.id || extractedProfile.objectId || extractedProfile.nickname || extractedProfile.contact)) {
+        state.profile = Object.assign(state.profile || {}, extractedProfile);
+      }
     } else if (kind === 'finderGetLiveInfo') {
-      state.live = data;
-      state.profile = extractedProfile;
-      updateLiveStatsFromInfo(data);
+      state.live = Object.assign(state.live || {}, data);
+      if (extractedProfile && (extractedProfile.id || extractedProfile.objectId || extractedProfile.nickname || extractedProfile.contact)) {
+        state.profile = Object.assign(state.profile || {}, extractedProfile);
+      }
+      updateLiveStatsFromInfo(data, raw);
       syncLiveInteraction(false);
     } else if (kind === 'joinLive') {
-      state.live = data;
-      state.profile = extractedProfile;
-      updateLiveStatsFromInfo(data);
+      state.live = Object.assign(state.live || {}, data);
+      if (extractedProfile && (extractedProfile.id || extractedProfile.objectId || extractedProfile.nickname || extractedProfile.contact)) {
+        state.profile = Object.assign(state.profile || {}, extractedProfile);
+      }
+      updateLiveStatsFromInfo(data, raw);
       syncLiveInteraction(false);
     } else if (kind === 'finderGetLiveMsg' || kind === 'getLiveMsg') {
       state.lastLiveMsg = data;
-      handleLiveMessages(data);
+      updateLiveStatsFromInfo(data, raw);
+      handleLiveMessages(data, raw);
       try {
         window.dispatchEvent(new CustomEvent('wx_channels_live_msg', { detail: { kind: kind, data: data } }));
       } catch (e) {}
     }
-    var stream = extractStream(raw);
-    updateLiveKey(kind, raw, stream);
+
     if (stream) {
       var firstStream = !state.streamUrl;
       state.streamUrl = stream;
@@ -556,27 +710,59 @@
   };
 
   var interactionMessages = [];
-  var interactionSeenMsgIds = {};
+  var interactionSeenMsgIds = Object.create(null);
   var pendingSyncMessages = [];
   var lastSyncTime = 0;
 
-  function updateLiveStatsFromInfo(data) {
-    if (!data) return;
-    var info = data.liveInfo || data.live || data.info || data;
-    if (info.onlineCount != null) state.onlineCount = Number(info.onlineCount) || 0;
-    if (info.participantCount != null) state.viewerCount = Number(info.participantCount) || 0;
-    if (info.likeCount != null) state.likeCount = Number(info.likeCount) || 0;
-    if (info.totalViewerCount != null) state.viewerCount = Number(info.totalViewerCount) || 0;
+  function updateLiveStatsFromInfo(data, raw) {
+    if (!data && !raw) return;
+    var d = asObject(data);
+    var r = asObject(raw);
+    var info = asObject(d.liveInfo || d.live || d.info || r.liveInfo || r.live || r.info || d);
+    var stats = asObject(d.stats || d.liveStats || r.stats || r.liveStats);
 
-    var goods = data.goodsList || data.productList || info.goodsList || info.productList || (data.shopWindow && data.shopWindow.goodsList);
-    if (Array.isArray(goods)) {
+    var online = extractNumber(
+      d.onlineCount, d.online_count, d.onlineNum, d.online_num,
+      d.currOnlineCount, d.curOnlineCount, d.participantCount, d.participant_count,
+      info.onlineCount, info.online_count, info.onlineNum, info.online_num,
+      info.currOnlineCount, info.curOnlineCount, info.participantCount, info.participant_count,
+      stats.onlineCount, stats.online_count, stats.participantCount,
+      r.onlineCount, r.online_count
+    );
+    if (online !== null && online > 0) state.onlineCount = online;
+
+    var viewer = extractNumber(
+      d.viewerCount, d.viewer_count, d.totalViewerCount, d.total_viewer_count,
+      d.audienceCount, d.audience_count, d.watchCount, d.watch_count,
+      info.viewerCount, info.viewer_count, info.totalViewerCount, info.total_viewer_count,
+      info.audienceCount, info.audience_count, info.watchCount, info.watch_count,
+      stats.viewerCount, stats.totalViewerCount,
+      r.viewerCount, r.totalViewerCount
+    );
+    if (viewer !== null && viewer > 0) state.viewerCount = viewer;
+    if (!state.onlineCount && state.viewerCount) state.onlineCount = state.viewerCount;
+
+    var like = extractNumber(
+      d.likeCount, d.like_count, d.likeNum, d.like_num, d.totalLikeCount, d.total_like_count,
+      info.likeCount, info.like_count, info.likeNum, info.like_num, info.totalLikeCount, info.total_like_count,
+      stats.likeCount, stats.totalLikeCount,
+      r.likeCount, r.totalLikeCount
+    );
+    if (like !== null && like > 0) state.likeCount = like;
+
+    var goods = d.goodsList || d.productList || info.goodsList || info.productList ||
+      (d.shopWindow && d.shopWindow.goodsList) || (r.shopWindow && r.shopWindow.goodsList) ||
+      r.goodsList || r.productList;
+    if (Array.isArray(goods) && goods.length > 0) {
       state.goodsList = goods;
     }
   }
 
-  function handleLiveMessages(data) {
-    if (!data) return;
-    var rawList = data.msgList || data.messages || data.msg || (Array.isArray(data) ? data : []);
+  function handleLiveMessages(data, raw) {
+    if (!data && !raw) return;
+    var d = asObject(data);
+    var r = asObject(raw);
+    var rawList = d.msgList || d.messages || d.msg || r.msgList || r.messages || (Array.isArray(data) ? data : (Array.isArray(raw) ? raw : []));
     if (!Array.isArray(rawList)) return;
 
     var added = 0;
@@ -584,6 +770,15 @@
       var rawMsg = rawList[i];
       var norm = normalizeLiveMessage(rawMsg);
       if (!norm) continue;
+
+      if (norm.type === 'like') {
+        var clickCount = Number(norm.likeCount || (rawMsg && (rawMsg.likeCount || rawMsg.count)) || 1);
+        state.accumulatedLikes = (state.accumulatedLikes || 0) + clickCount;
+        if (state.likeCount === 0 || state.likeCount < state.accumulatedLikes) {
+          state.likeCount = state.accumulatedLikes;
+        }
+      }
+
       if (norm.id && interactionSeenMsgIds[norm.id]) continue;
       if (norm.id) interactionSeenMsgIds[norm.id] = true;
 
@@ -595,33 +790,57 @@
     if (interactionMessages.length > 2000) {
       interactionMessages = interactionMessages.slice(interactionMessages.length - 2000);
     }
-    if (added > 0) {
-      syncLiveInteraction(false);
+    if (added > 0 || state.onlineCount > 0 || state.likeCount > 0) {
+      syncLiveInteraction(true);
     }
   }
 
   function normalizeLiveMessage(item) {
     if (!item) return null;
-    var t = item.type || item.msgType || item.msg_type;
+    var obj = asObject(item);
+    var t = obj.type || obj.msgType || obj.msg_type;
     var msgType = 'danmaku';
     if (t === 2 || t === '2' || t === 'like') msgType = 'like';
-    else if (t === 3 || t === '3' || t === 'enter') msgType = 'enter';
-    else if (t === 4 || t === '4' || t === 'gift') msgType = 'gift';
+    else if (t === 3 || t === '3' || t === 'enter' || t === 'join') msgType = 'enter';
+    else if (t === 4 || t === '4' || t === 'gift' || t === 'reward') msgType = 'gift';
     else if (t === 5 || t === '5' || t === 'follow') msgType = 'follow';
     else if (t === 6 || t === '6' || t === 'product' || t === 'shop') msgType = 'product';
+    else if (t === 7 || t === '7' || t === 'share') msgType = 'share';
 
-    var nickname = item.nickname || item.fromNickname || item.fromUser || (item.contact && item.contact.nickname) || '观众';
-    var content = item.content || item.description || item.msg || '';
+    var contact = asObject(obj.contact || obj.user || obj.userInfo || obj.fromUser);
+    var ext = asObject(obj.extInfo || obj.ext_info || obj.giftInfo || obj.gift_info);
+    var nickname = firstText(
+      obj.nickname, obj.fromNickname, obj.fromUser, obj.userName,
+      contact.nickname, contact.name, '观众'
+    );
+    var content = firstText(
+      obj.content, obj.description, obj.msg, obj.text,
+      ext.content, ext.description
+    );
+    var headUrl = firstHttp(
+      obj.headUrl, obj.avatarUrl, obj.avatar,
+      contact.headUrl, contact.avatarUrl, contact.headImgUrl
+    );
+    var giftName = firstText(
+      obj.giftName, obj.rewardName, ext.giftName, ext.rewardName, ext.name
+    );
+    var giftCount = extractNumber(
+      obj.giftCount, obj.rewardCount, ext.giftCount, ext.rewardCount, ext.count, 0
+    ) || 0;
+    var likeCount = extractNumber(
+      obj.likeCount, obj.count, ext.likeCount, ext.count, 0
+    ) || 0;
+
     return {
-      id: String(item.clientMsgId || item.msgId || item.seq || item.id || ('msg_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6))),
+      id: String(obj.clientMsgId || obj.msgId || obj.seq || obj.id || ('msg_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6))),
       type: msgType,
       nickname: nickname,
-      headUrl: item.headUrl || item.avatarUrl || (item.contact && item.contact.headUrl) || '',
+      headUrl: headUrl,
       content: content,
-      giftName: item.giftName || item.rewardName || '',
-      giftCount: Number(item.giftCount || item.rewardCount) || 0,
-      likeCount: Number(item.likeCount || item.count) || 0,
-      timestamp: item.timestamp || item.createTime || Date.now()
+      giftName: giftName,
+      giftCount: giftCount,
+      likeCount: likeCount,
+      timestamp: obj.timestamp || obj.createTime || Date.now()
     };
   }
 
@@ -647,12 +866,26 @@
 
   function syncLiveInteraction(force) {
     var now = Date.now();
-    if (!force && now - lastSyncTime < 800 && pendingSyncMessages.length < 15) {
+    if (!force && now > lastSyncTime && now - lastSyncTime < 800 && pendingSyncMessages.length < 15) {
       return;
     }
     lastSyncTime = now;
     var batch = pendingSyncMessages.slice();
     pendingSyncMessages = [];
+
+    // Fall back to DOM stats if numbers are missing
+    if (!state.onlineCount || !state.likeCount) {
+      var domStats = domLiveStats();
+      if (!state.onlineCount) {
+        state.onlineCount = domStats.onlineCount || domStats.viewerCount || 0;
+      }
+      if (!state.viewerCount && domStats.viewerCount) {
+        state.viewerCount = domStats.viewerCount;
+      }
+      if (!state.likeCount && domStats.likeCount) {
+        state.likeCount = domStats.likeCount;
+      }
+    }
 
     var payload = {
       liveId: liveID(),
