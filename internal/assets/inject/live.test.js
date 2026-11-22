@@ -414,7 +414,7 @@ test('domLiveStats extracts viewerCount, heat, productCount, shareCount, and lik
   const payload = JSON.parse(syncRequests[syncRequests.length - 1].options.body);
 
   assert.equal(payload.viewerCount, 95000, 'viewerCount should update from 94434 to 9.5万 (95000)');
-  assert.equal(payload.onlineCount, 95000, 'onlineCount should match viewerCount');
+  assert.equal(payload.onlineCount, 0, 'onlineCount should remain 0 when watching third-party stream (not forced to viewerCount)');
   assert.equal(payload.heat, 227, 'heat should be 227');
   assert.equal(payload.productCount, 349, 'productCount should be 349');
   assert.equal(payload.shareCount, 489, 'shareCount should be 489');
@@ -480,9 +480,35 @@ test('domLiveStats avoids badge 100 concatenation and correctly parses 3746 view
   const payload = JSON.parse(syncRequests[syncRequests.length - 1].options.body);
 
   assert.equal(payload.viewerCount, 3746, 'viewerCount must be 3746, NOT 1003746');
-  assert.equal(payload.onlineCount, 3746, 'onlineCount must be 3746');
+  assert.equal(payload.onlineCount, 0, 'onlineCount must be 0 for audience view, not forced to viewerCount');
   assert.equal(payload.heat, 902, 'heat must be 902');
   assert.equal(payload.shareCount, 518, 'shareCount must be 518, NOT 17');
   assert.equal(payload.likeCount, 53000, 'likeCount must be 5.3万 (53000)');
   assert.equal(payload.productCount, 0, 'productCount must be 0, NOT 2026');
+});
+
+test('domLiveStats correctly extracts onlineCount when streaming as anchor with 在看 indicator', async () => {
+  const { sandbox, requests } = loadLive();
+
+  sandbox.document.mockQueryAll = (selector) => {
+    if (selector.includes('span, div, p')) {
+      return [
+        { textContent: '1200人在看 · 5000热度', children: [] }
+      ];
+    }
+    return [];
+  };
+
+  sandbox.__wx_channels_capture_live_data__('finderGetLiveInfo', {
+    liveInfo: { liveId: 'live-anchor-100' },
+    bizUserInfo: { bizNickname: '我的主播间' },
+    liveCdnUrl: 'https://stream.example/anchor.flv'
+  });
+
+  const syncRequests = requests.filter(r => r.url.endsWith('/live_interaction'));
+  assert.ok(syncRequests.length >= 1);
+  const payload = JSON.parse(syncRequests[syncRequests.length - 1].options.body);
+
+  assert.equal(payload.onlineCount, 1200, 'onlineCount should be 1200 from 在看 text');
+  assert.equal(payload.heat, 5000, 'heat should be 5000');
 });

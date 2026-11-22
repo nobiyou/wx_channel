@@ -151,3 +151,36 @@ func TestLiveInteraction_TransitionsFromFallbackID(t *testing.T) {
 		t.Fatalf("expected messages to be preserved across fallback ID transition, got %d", len(state.Messages))
 	}
 }
+
+func TestLiveInteraction_AudienceViewerCountDoesNotFakeOnlineCount(t *testing.T) {
+	ResetLiveInteraction()
+
+	// 模拟普通观众视角观看他人直播：只有公开的累计观看人次(ViewerCount)和热度(Heat)，没有主播专有的在线人数(OnlineCount)
+	snapshot := &LiveInteractionSnapshot{
+		LiveID:       "2079009562625728690",
+		Anchor:       "金刚熊说康复",
+		Title:        "康复训练讲解",
+		Status:       "living",
+		ViewerCount:  3746,
+		Heat:         902,
+		OnlineCount:  0,
+		ShareCount:   518,
+		ProductCount: 0,
+		LikeCount:    53000,
+	}
+	UpdateLiveInteraction(snapshot)
+
+	state := GetLatestLiveInteraction()
+	if state == nil {
+		t.Fatal("expected non-nil state")
+	}
+	if state.ViewerCount != 3746 {
+		t.Fatalf("expected ViewerCount=3746, got %d", state.ViewerCount)
+	}
+	if state.OnlineCount != 0 {
+		t.Fatalf("expected OnlineCount=0 for audience view, got %d (should NOT fallback to ViewerCount)", state.OnlineCount)
+	}
+	if state.Heat != 902 || state.ShareCount != 518 || state.LikeCount != 53000 {
+		t.Fatalf("unexpected stats: heat=%d share=%d like=%d", state.Heat, state.ShareCount, state.LikeCount)
+	}
+}

@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -114,13 +115,6 @@ func UpdateLiveInteraction(snapshot *LiveInteractionSnapshot) {
 		}
 	}
 
-	if snapshot.ViewerCount == 0 && snapshot.OnlineCount > 0 {
-		snapshot.ViewerCount = snapshot.OnlineCount
-	}
-	if snapshot.OnlineCount == 0 && snapshot.ViewerCount > 0 {
-		snapshot.OnlineCount = snapshot.ViewerCount
-	}
-
 	// 记录并去重消息
 	for _, msg := range snapshot.Messages {
 		if msg.ID != "" {
@@ -199,8 +193,12 @@ func (h *UploadHandler) HandleLiveInteraction(conn *SunnyNet.HttpConn) bool {
 		_ = conn.Request.Body.Close()
 
 		UpdateLiveInteraction(&snapshot)
-		utils.Info("[直播互动] 收到状态同步: 场次=%s 观看=%d 点赞=%d 热度=%d 在线=%d 分享=%d 带货=%d 消息增量=%d",
-			snapshot.LiveID, snapshot.ViewerCount, snapshot.LikeCount, snapshot.Heat, snapshot.OnlineCount, snapshot.ShareCount, snapshot.ProductCount, len(snapshot.Messages))
+		onlineDisplay := "-(仅主播可见)"
+		if snapshot.OnlineCount > 0 {
+			onlineDisplay = fmt.Sprintf("%d", snapshot.OnlineCount)
+		}
+		utils.Info("[直播互动] 收到状态同步: 场次=%s 观看=%d 点赞=%d 热度=%d 在线=%s 分享=%d 带货=%d 消息增量=%d",
+			snapshot.LiveID, snapshot.ViewerCount, snapshot.LikeCount, snapshot.Heat, onlineDisplay, snapshot.ShareCount, snapshot.ProductCount, len(snapshot.Messages))
 
 		h.sendJSONResponse(conn, http.StatusOK, map[string]interface{}{
 			"success": true,

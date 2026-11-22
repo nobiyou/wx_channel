@@ -307,6 +307,27 @@ try {
             New-ZipPackage -ReleaseExe $releaseExe -PackageExeName $variant.PackageExeName -ZipPath $videoAnalysisZip -IncludeFFmpeg:$true
         }
     }
+
+    $checksumFiles = @(
+        "wx_channel_cloud_v$version.exe",
+        "wx_channel_cloud_v$version.zip",
+        "wx_channel_radar_v$version.exe",
+        "wx_channel_radar_v$version.zip",
+        "wx_channel_v$version.exe",
+        "wx_channel_v$version.zip"
+    )
+    $lines = @()
+    foreach ($item in $checksumFiles) {
+        $filePath = Join-Path $releaseDir $item
+        if (Test-Path $filePath) {
+            $hash = (Get-FileHash -Path $filePath -Algorithm SHA256).Hash.ToLowerInvariant()
+            $lines += "$hash  $item"
+        }
+    }
+    if ($lines.Count -gt 0) {
+        [System.IO.File]::WriteAllLines((Join-Path $releaseDir 'SHA256SUMS.txt'), $lines, $utf8NoBom)
+        Write-Host '==> Updated SHA256SUMS.txt' -ForegroundColor Green
+    }
 }
 finally {
     [System.IO.File]::WriteAllBytes($configPath, $originalConfigBytes)

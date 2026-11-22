@@ -846,7 +846,6 @@
       r.viewerCount, r.totalViewerCount
     );
     if (viewer !== null && viewer > 0) state.viewerCount = viewer;
-    if (!state.onlineCount && state.viewerCount) state.onlineCount = state.viewerCount;
 
     var like = extractNumber(
       d.likeCount, d.like_count, d.likeNum, d.like_num, d.totalLikeCount, d.total_like_count,
@@ -996,8 +995,6 @@
     }
     if (domStats.onlineCount > 0) {
       state.onlineCount = domStats.onlineCount;
-    } else if (state.viewerCount > 0) {
-      state.onlineCount = state.viewerCount;
     }
     if (domStats.likeCount > 0 && domStats.likeCount > state.likeCount) {
       state.likeCount = domStats.likeCount;
