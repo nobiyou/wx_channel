@@ -184,3 +184,92 @@ func TestLiveInteraction_AudienceViewerCountDoesNotFakeOnlineCount(t *testing.T)
 		t.Fatalf("unexpected stats: heat=%d share=%d like=%d", state.Heat, state.ShareCount, state.LikeCount)
 	}
 }
+
+func TestLiveInteraction_MessageFormattingAndRealDataLog(t *testing.T) {
+	ResetLiveInteraction()
+
+	// 1. 测试弹幕/评论格式化
+	commentMsg := &LiveMessage{
+		Type:     "danmaku",
+		Nickname: "某某某",
+		Content:  "太帅了",
+	}
+	formattedComment := FormatLiveMessageText(commentMsg)
+	if formattedComment != "某某某 评论: 太帅了" {
+		t.Fatalf("unexpected comment format: %s", formattedComment)
+	}
+	logComment := FormatLiveMessageLog(commentMsg)
+	if logComment != "[直播互动] [评论] 某某某: 太帅了" {
+		t.Fatalf("unexpected comment log: %s", logComment)
+	}
+
+	// 2. 测试礼物格式化
+	giftMsg := &LiveMessage{
+		Type:      "gift",
+		Nickname:  "某某某",
+		GiftName:  "爱心礼物",
+		GiftCount: 1,
+	}
+	formattedGift := FormatLiveMessageText(giftMsg)
+	if formattedGift != "某某某 送了 爱心礼物" {
+		t.Fatalf("unexpected gift format: %s", formattedGift)
+	}
+	logGift := FormatLiveMessageLog(giftMsg)
+	if logGift != "[直播互动] [礼物] 某某某 送了 爱心礼物" {
+		t.Fatalf("unexpected gift log: %s", logGift)
+	}
+
+	// 3. 测试带数量的礼物
+	giftMultiMsg := &LiveMessage{
+		Type:      "gift",
+		Nickname:  "小王",
+		GiftName:  "爱心礼物",
+		GiftCount: 5,
+	}
+	if formatted := FormatLiveMessageText(giftMultiMsg); formatted != "小王 送了 爱心礼物 x5" {
+		t.Fatalf("unexpected multi gift format: %s", formatted)
+	}
+
+	// 4. 测试点赞与进房
+	likeMsg := &LiveMessage{
+		Type:      "like",
+		Nickname:  "雄**",
+		LikeCount: 100,
+	}
+	if logLike := FormatLiveMessageLog(likeMsg); logLike != "[直播互动] [点赞] 雄** 赞了直播 100 次" {
+		t.Fatalf("unexpected like log: %s", logLike)
+	}
+
+	enterMsg := &LiveMessage{
+		Type:     "enter",
+		Nickname: "青**",
+	}
+	if logEnter := FormatLiveMessageLog(enterMsg); logEnter != "[直播互动] [进房] 青** 来了" {
+		t.Fatalf("unexpected enter log: %s", logEnter)
+	}
+
+	// 5. 测试 UpdateLiveInteraction 返回新增消息并填充 Formatted 字段
+	snapshot := &LiveInteractionSnapshot{
+		LiveID: "live_fmt_test",
+		Messages: []LiveMessage{
+			*commentMsg,
+			*giftMsg,
+		},
+	}
+	newMsgs := UpdateLiveInteraction(snapshot)
+	if len(newMsgs) != 2 {
+		t.Fatalf("expected 2 new messages, got %d", len(newMsgs))
+	}
+	if newMsgs[0].Formatted != "某某某 评论: 太帅了" {
+		t.Fatalf("expected auto-filled Formatted, got %s", newMsgs[0].Formatted)
+	}
+	if newMsgs[1].Formatted != "某某某 送了 爱心礼物" {
+		t.Fatalf("expected auto-filled Formatted, got %s", newMsgs[1].Formatted)
+	}
+
+	// 重复同步时不应重复返回
+	newMsgs2 := UpdateLiveInteraction(snapshot)
+	if len(newMsgs2) != 0 {
+		t.Fatalf("expected 0 new messages on duplicate sync, got %d", len(newMsgs2))
+	}
+}

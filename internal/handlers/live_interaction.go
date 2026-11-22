@@ -24,6 +24,7 @@ type LiveMessage struct {
 	GiftCount int    `json:"giftCount,omitempty"`
 	LikeCount int    `json:"likeCount,omitempty"`
 	Timestamp int64  `json:"timestamp"`
+	Formatted string `json:"formatted,omitempty"`
 }
 
 // LiveInteractionSnapshot 直播实时互动与热度快照
@@ -49,6 +50,16 @@ var (
 	liveLatestState   *LiveInteractionSnapshot
 	liveMessageBuffer []LiveMessage
 	liveMessageSeen   = make(map[string]struct{})
+
+	lastStatsMu      sync.Mutex
+	lastStatsLiveID  string
+	lastStatsViewer  int
+	lastStatsLike    int
+	lastStatsHeat    int
+	lastStatsOnline  int
+	lastStatsShare   int
+	lastStatsProduct int
+	lastStatsTime    time.Time
 )
 
 const maxLiveMessageBufferSize = 5000
@@ -60,12 +71,145 @@ func ResetLiveInteraction() {
 	liveLatestState = nil
 	liveMessageBuffer = nil
 	liveMessageSeen = make(map[string]struct{})
+
+	lastStatsMu.Lock()
+	lastStatsLiveID = ""
+	lastStatsViewer = 0
+	lastStatsLike = 0
+	lastStatsHeat = 0
+	lastStatsOnline = 0
+	lastStatsShare = 0
+	lastStatsProduct = 0
+	lastStatsTime = time.Time{}
+	lastStatsMu.Unlock()
 }
 
-// UpdateLiveInteraction 更新实时直播状态与追加互动消息
-func UpdateLiveInteraction(snapshot *LiveInteractionSnapshot) {
+// FormatLiveMessageText 将单条互动消息转换为标准文本描述（例如 "某某某 评论: 太帅了" 或 "某某某 送了 爱心礼物"）
+func FormatLiveMessageText(msg *LiveMessage) string {
+	nick := strings.TrimSpace(msg.Nickname)
+	if nick == "" {
+		nick = "观众"
+	}
+	content := strings.TrimSpace(msg.Content)
+	giftName := strings.TrimSpace(msg.GiftName)
+
+	switch msg.Type {
+	case "danmaku", "comment":
+		if content != "" {
+			return fmt.Sprintf("%s 评论: %s", nick, content)
+		}
+		return fmt.Sprintf("%s 发送了弹幕", nick)
+
+	case "gift":
+		countStr := ""
+		if msg.GiftCount > 1 {
+			countStr = fmt.Sprintf(" x%d", msg.GiftCount)
+		}
+		if giftName != "" {
+			return fmt.Sprintf("%s 送了 %s%s", nick, giftName, countStr)
+		}
+		if content != "" {
+			return fmt.Sprintf("%s %s", nick, content)
+		}
+		return fmt.Sprintf("%s 送了礼物%s", nick, countStr)
+
+	case "like":
+		if msg.LikeCount > 1 {
+			return fmt.Sprintf("%s 赞了直播 %d 次", nick, msg.LikeCount)
+		}
+		if content != "" && !strings.Contains(content, "赞") {
+			return fmt.Sprintf("%s %s", nick, content)
+		}
+		return fmt.Sprintf("%s 赞了直播", nick)
+
+	case "enter":
+		if content != "" && !strings.Contains(content, "来") && !strings.Contains(content, "进") {
+			return fmt.Sprintf("%s %s", nick, content)
+		}
+		return fmt.Sprintf("%s 来了", nick)
+
+	case "follow":
+		return fmt.Sprintf("%s 关注了主播", nick)
+
+	case "share":
+		return fmt.Sprintf("%s 分享了直播间", nick)
+
+	case "product":
+		if content != "" {
+			return fmt.Sprintf("%s %s", nick, content)
+		}
+		return fmt.Sprintf("%s 正在查看商品", nick)
+
+	default:
+		if content != "" {
+			return fmt.Sprintf("%s: %s", nick, content)
+		}
+		return fmt.Sprintf("%s 参与了互动", nick)
+	}
+}
+
+// FormatLiveMessageLog 格式化为带有分类前缀的控制台日志输出
+func FormatLiveMessageLog(msg *LiveMessage) string {
+	nick := strings.TrimSpace(msg.Nickname)
+	if nick == "" {
+		nick = "观众"
+	}
+	content := strings.TrimSpace(msg.Content)
+	giftName := strings.TrimSpace(msg.GiftName)
+
+	switch msg.Type {
+	case "danmaku", "comment":
+		if content != "" {
+			return fmt.Sprintf("[直播互动] [评论] %s: %s", nick, content)
+		}
+		return fmt.Sprintf("[直播互动] [评论] %s 发送了弹幕", nick)
+
+	case "gift":
+		countStr := ""
+		if msg.GiftCount > 1 {
+			countStr = fmt.Sprintf(" x%d", msg.GiftCount)
+		}
+		if giftName != "" {
+			return fmt.Sprintf("[直播互动] [礼物] %s 送了 %s%s", nick, giftName, countStr)
+		}
+		if content != "" {
+			return fmt.Sprintf("[直播互动] [礼物] %s %s", nick, content)
+		}
+		return fmt.Sprintf("[直播互动] [礼物] %s 送了礼物%s", nick, countStr)
+
+	case "like":
+		if msg.LikeCount > 1 {
+			return fmt.Sprintf("[直播互动] [点赞] %s 赞了直播 %d 次", nick, msg.LikeCount)
+		}
+		return fmt.Sprintf("[直播互动] [点赞] %s 赞了直播", nick)
+
+	case "enter":
+		return fmt.Sprintf("[直播互动] [进房] %s 来了", nick)
+
+	case "follow":
+		return fmt.Sprintf("[直播互动] [关注] %s 关注了主播", nick)
+
+	case "share":
+		return fmt.Sprintf("[直播互动] [分享] %s 分享了直播间", nick)
+
+	case "product":
+		if content != "" {
+			return fmt.Sprintf("[直播互动] [带货] %s %s", nick, content)
+		}
+		return fmt.Sprintf("[直播互动] [带货] %s 正在查看商品", nick)
+
+	default:
+		if content != "" {
+			return fmt.Sprintf("[直播互动] [互动] %s: %s", nick, content)
+		}
+		return fmt.Sprintf("[直播互动] [互动] %s 参与了互动", nick)
+	}
+}
+
+// UpdateLiveInteraction 更新实时直播状态与追加互动消息，并返回本次新增去重后的互动消息
+func UpdateLiveInteraction(snapshot *LiveInteractionSnapshot) []LiveMessage {
 	if snapshot == nil {
-		return
+		return nil
 	}
 	liveStoreMu.Lock()
 	defer liveStoreMu.Unlock()
@@ -116,14 +260,22 @@ func UpdateLiveInteraction(snapshot *LiveInteractionSnapshot) {
 	}
 
 	// 记录并去重消息
-	for _, msg := range snapshot.Messages {
-		if msg.ID != "" {
-			if _, exists := liveMessageSeen[msg.ID]; exists {
-				continue
-			}
-			liveMessageSeen[msg.ID] = struct{}{}
+	var newMessages []LiveMessage
+	for i := range snapshot.Messages {
+		msg := &snapshot.Messages[i]
+		if msg.Formatted == "" {
+			msg.Formatted = FormatLiveMessageText(msg)
 		}
-		liveMessageBuffer = append(liveMessageBuffer, msg)
+		msgID := msg.ID
+		if msgID == "" {
+			msgID = fmt.Sprintf("%s:%s:%s:%s:%d", msg.Type, msg.Nickname, msg.Content, msg.GiftName, msg.Timestamp)
+		}
+		if _, exists := liveMessageSeen[msgID]; exists {
+			continue
+		}
+		liveMessageSeen[msgID] = struct{}{}
+		liveMessageBuffer = append(liveMessageBuffer, *msg)
+		newMessages = append(newMessages, *msg)
 	}
 
 	// 保持最大缓冲区
@@ -136,6 +288,8 @@ func UpdateLiveInteraction(snapshot *LiveInteractionSnapshot) {
 	snapshotCopy.Messages = make([]LiveMessage, len(liveMessageBuffer))
 	copy(snapshotCopy.Messages, liveMessageBuffer)
 	liveLatestState = &snapshotCopy
+
+	return newMessages
 }
 
 // GetLatestLiveInteraction 获取最新直播状态与互动消息
@@ -192,13 +346,43 @@ func (h *UploadHandler) HandleLiveInteraction(conn *SunnyNet.HttpConn) bool {
 		}
 		_ = conn.Request.Body.Close()
 
-		UpdateLiveInteraction(&snapshot)
-		onlineDisplay := "-(仅主播可见)"
-		if snapshot.OnlineCount > 0 {
-			onlineDisplay = fmt.Sprintf("%d", snapshot.OnlineCount)
+		newMsgs := UpdateLiveInteraction(&snapshot)
+
+		// 打印新增互动真实数据（评论、礼物、点赞、进房、关注等明细）
+		for _, msg := range newMsgs {
+			utils.Info("%s", FormatLiveMessageLog(&msg))
 		}
-		utils.Info("[直播互动] 收到状态同步: 场次=%s 观看=%d 点赞=%d 热度=%d 在线=%s 分享=%d 带货=%d 消息增量=%d",
-			snapshot.LiveID, snapshot.ViewerCount, snapshot.LikeCount, snapshot.Heat, onlineDisplay, snapshot.ShareCount, snapshot.ProductCount, len(snapshot.Messages))
+
+		lastStatsMu.Lock()
+		shouldLogStats := lastStatsLiveID != snapshot.LiveID ||
+			lastStatsViewer != snapshot.ViewerCount ||
+			lastStatsLike != snapshot.LikeCount ||
+			lastStatsHeat != snapshot.Heat ||
+			lastStatsOnline != snapshot.OnlineCount ||
+			lastStatsShare != snapshot.ShareCount ||
+			lastStatsProduct != snapshot.ProductCount ||
+			time.Since(lastStatsTime) >= 15*time.Second
+
+		if shouldLogStats {
+			lastStatsLiveID = snapshot.LiveID
+			lastStatsViewer = snapshot.ViewerCount
+			lastStatsLike = snapshot.LikeCount
+			lastStatsHeat = snapshot.Heat
+			lastStatsOnline = snapshot.OnlineCount
+			lastStatsShare = snapshot.ShareCount
+			lastStatsProduct = snapshot.ProductCount
+			lastStatsTime = time.Now()
+			lastStatsMu.Unlock()
+
+			onlineDisplay := "-(仅主播可见)"
+			if snapshot.OnlineCount > 0 {
+				onlineDisplay = fmt.Sprintf("%d", snapshot.OnlineCount)
+			}
+			utils.Info("[直播互动] 状态数据: 场次=%s 观看=%d 点赞=%d 热度=%d 在线=%s 分享=%d 带货=%d",
+				snapshot.LiveID, snapshot.ViewerCount, snapshot.LikeCount, snapshot.Heat, onlineDisplay, snapshot.ShareCount, snapshot.ProductCount)
+		} else {
+			lastStatsMu.Unlock()
+		}
 
 		h.sendJSONResponse(conn, http.StatusOK, map[string]interface{}{
 			"success": true,

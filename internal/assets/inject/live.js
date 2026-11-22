@@ -905,10 +905,13 @@
     if (!item) return null;
     var obj = asObject(item);
     var t = obj.type || obj.msgType || obj.msg_type;
-    var contact = asObject(obj.contact || obj.user || obj.userInfo || obj.fromUser);
-    var ext = asObject(obj.extInfo || obj.ext_info || obj.giftInfo || obj.gift_info);
+    var contact = asObject(obj.contact || obj.user || obj.userInfo || obj.fromUser || obj.finderContact);
+    var ext = asObject(
+      obj.extInfo || obj.ext_info || obj.giftInfo || obj.gift_info ||
+      obj.rewardInfo || obj.reward_info || obj.reward || obj.gift
+    );
     var nickname = firstText(
-      obj.nickname, obj.fromNickname, obj.fromUser, obj.userName,
+      obj.nickname, obj.fromNickname, obj.fromUser, obj.userName, obj.user_name,
       contact.nickname, contact.name, '观众'
     );
     var content = firstText(
@@ -920,27 +923,76 @@
       contact.headUrl, contact.avatarUrl, contact.headImgUrl
     );
     var giftName = firstText(
-      obj.giftName, obj.rewardName, ext.giftName, ext.rewardName, ext.name
+      obj.giftName, obj.rewardName, ext.giftName, ext.rewardName, ext.name, ext.title,
+      ext.productTitle, obj.name, obj.title
     );
     var giftCount = extractNumber(
-      obj.giftCount, obj.rewardCount, ext.giftCount, ext.rewardCount, ext.count, 0
+      obj.giftCount, obj.rewardCount, ext.giftCount, ext.rewardCount, ext.count, obj.count, 0
     ) || 0;
     var likeCount = extractNumber(
       obj.likeCount, obj.count, ext.likeCount, ext.count, 0
     ) || 0;
 
+    var numT = Number(t);
     var msgType = 'danmaku';
-    if (t === 2 || t === '2' || t === 'like') msgType = 'like';
-    else if (t === 3 || t === '3' || t === 'enter' || t === 'join') msgType = 'enter';
-    else if (t === 4 || t === '4' || t === 'gift' || t === 'reward') msgType = 'gift';
-    else if (t === 5 || t === '5' || t === 'follow') msgType = 'follow';
-    else if (t === 6 || t === '6' || t === 'product' || t === 'shop') msgType = 'product';
-    else if (t === 7 || t === '7' || t === 'share') msgType = 'share';
-    else if (content) {
-      if (/赞了直播|赞了/i.test(content)) msgType = 'like';
-      else if (/来了|进入了?直播间/i.test(content)) msgType = 'enter';
-      else if (/关注了/i.test(content)) msgType = 'follow';
-      else if (/分享了/i.test(content)) msgType = 'share';
+    if (numT === 2 || numT === 10002 || t === 'like') msgType = 'like';
+    else if (numT === 3 || numT === 10003 || t === 'enter' || t === 'join') msgType = 'enter';
+    else if (numT === 4 || numT === 10001 || t === 'gift' || t === 'reward') msgType = 'gift';
+    else if (numT === 5 || numT === 10004 || t === 'follow') msgType = 'follow';
+    else if (numT === 6 || numT === 20001 || t === 'product' || t === 'shop') msgType = 'product';
+    else if (numT === 7 || numT === 10005 || t === 'share') msgType = 'share';
+    else if (giftName) {
+      msgType = 'gift';
+    } else if (content) {
+      if (/送出|送了|赠送/.test(content)) msgType = 'gift';
+      else if (/赞了直播|赞了/.test(content)) msgType = 'like';
+      else if (/来了|进入了?直播间/.test(content)) msgType = 'enter';
+      else if (/关注了/.test(content)) msgType = 'follow';
+      else if (/分享了/.test(content)) msgType = 'share';
+      else if (/正在去买|正在购买|拍下了/.test(content)) msgType = 'product';
+    }
+
+    if (msgType === 'gift') {
+      if (!giftName && content) {
+        var giftM = content.match(/(?:送了|送出|赠送)\s*([^\s,，!！xX*×\d]+)(?:\s*[xX*×]?\s*(\d+))?/);
+        if (giftM) {
+          giftName = giftM[1];
+          if (!giftCount && giftM[2]) giftCount = parseInt(giftM[2], 10) || 1;
+        }
+      }
+      if (!giftCount && giftName) giftCount = 1;
+      if (!content && giftName) {
+        content = '送了 ' + giftName + (giftCount > 1 ? (' x' + giftCount) : '');
+      }
+    } else if (msgType === 'like') {
+      if (!content) {
+        content = likeCount > 1 ? ('赞了直播 ' + likeCount + ' 次') : '赞了直播';
+      }
+    } else if (msgType === 'enter') {
+      if (!content) content = '来了';
+    } else if (msgType === 'follow') {
+      if (!content) content = '关注了主播';
+    } else if (msgType === 'share') {
+      if (!content) content = '分享了直播间';
+    }
+
+    var formatted = '';
+    if (msgType === 'danmaku' || msgType === 'comment') {
+      formatted = nickname + ' 评论: ' + (content || '');
+    } else if (msgType === 'gift') {
+      formatted = nickname + ' 送了 ' + (giftName || '礼物') + (giftCount > 1 ? (' x' + giftCount) : '');
+    } else if (msgType === 'like') {
+      formatted = nickname + ' ' + (content || '赞了直播');
+    } else if (msgType === 'enter') {
+      formatted = nickname + ' 来了';
+    } else if (msgType === 'follow') {
+      formatted = nickname + ' 关注了主播';
+    } else if (msgType === 'share') {
+      formatted = nickname + ' 分享了直播间';
+    } else if (msgType === 'product') {
+      formatted = nickname + ' 正在看商品: ' + (content || '');
+    } else {
+      formatted = nickname + ': ' + (content || '');
     }
 
     return {
@@ -952,8 +1004,120 @@
       giftName: giftName,
       giftCount: giftCount,
       likeCount: likeCount,
+      formatted: formatted,
       timestamp: obj.timestamp || obj.createTime || Date.now()
     };
+  }
+
+  function scanDOMLiveMessages() {
+    if (typeof document === 'undefined' || !document.querySelectorAll) return;
+    try {
+      var winH = (typeof window !== 'undefined' && window.innerHeight) || 800;
+      var winW = (typeof window !== 'undefined' && window.innerWidth) || 1200;
+
+      var candidates = document.querySelectorAll(
+        '[class*="chat"] > div, [class*="msg"] > div, [class*="comment"] > div, [class*="danmaku"] > div, [class*="chat-item"], [class*="msg-item"], [class*="message"] > div'
+      );
+      if (!candidates || candidates.length === 0) {
+        candidates = document.querySelectorAll('div, p');
+      }
+
+      for (var i = 0; i < candidates.length; i++) {
+        var el = candidates[i];
+        if (el.children && el.children.length > 5) continue;
+        var rect = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+        if (!rect) continue;
+        if (rect.left < 0 || rect.left > winW * 0.55 || rect.top < winH * 0.35 || rect.top > winH - 60) continue;
+        if (rect.width < 30 || rect.height < 14 || rect.height > 100) continue;
+
+        var fullText = (el.textContent || '').trim();
+        if (!fullText || fullText.length > 120) continue;
+        if (/^聊一聊$|^发送$|^关注$|^下载直播$|^[0-9]+人看过|^[0-9]+热度/.test(fullText)) continue;
+
+        // 1. Gift: "某某某 送了 爱心礼物" or "某某某 送出 鲜花 x2"
+        var giftMatch = fullText.match(/^(?:[+*#]?\d+\s*)?([^\s:：]+)\s+(?:送出|送了|赠送)\s*([^\s,，!！xX*×\d]+)(?:\s*[xX*×]?\s*(\d+))?$/);
+        if (giftMatch) {
+          var gNick = giftMatch[1].trim();
+          var gName = giftMatch[2].trim();
+          var gCount = parseInt(giftMatch[3], 10) || 1;
+          var gKey = 'dom:gift:' + gNick + ':' + gName + ':' + gCount;
+          if (!interactionSeenMsgIds[gKey]) {
+            interactionSeenMsgIds[gKey] = true;
+            var gNorm = normalizeLiveMessage({
+              id: gKey,
+              type: 'gift',
+              nickname: gNick,
+              giftName: gName,
+              giftCount: gCount,
+              content: '送了 ' + gName + (gCount > 1 ? (' x' + gCount) : '')
+            });
+            interactionMessages.push(gNorm);
+            pendingSyncMessages.push(gNorm);
+          }
+          continue;
+        }
+
+        // 2. Comment: "黄淇珺: 下面的手放哪里？" or "+5 黄淇珺: 下面的手放哪里？"
+        var commentMatch = fullText.match(/^(?:[+*#]?\d+\s*)?([^:：\s]+)\s*[:：]\s*(.+)$/);
+        if (commentMatch) {
+          var cNick = commentMatch[1].trim();
+          var cContent = commentMatch[2].trim();
+          var cKey = 'dom:comment:' + cNick + ':' + cContent;
+          if (!interactionSeenMsgIds[cKey]) {
+            interactionSeenMsgIds[cKey] = true;
+            var cNorm = normalizeLiveMessage({
+              id: cKey,
+              type: 'danmaku',
+              nickname: cNick,
+              content: cContent
+            });
+            interactionMessages.push(cNorm);
+            pendingSyncMessages.push(cNorm);
+          }
+          continue;
+        }
+
+        // 3. Like: "艳** 赞了直播" or "雄** 赞了直播100次"
+        var likeMatch = fullText.match(/^(?:[+*#]?\d+\s*)?([^\s:：]+)\s+赞了直播(?:\s*(\d+)\s*次)?$/);
+        if (likeMatch) {
+          var lNick = likeMatch[1].trim();
+          var lCount = parseInt(likeMatch[2], 10) || 1;
+          var lKey = 'dom:like:' + lNick + ':' + lCount;
+          if (!interactionSeenMsgIds[lKey]) {
+            interactionSeenMsgIds[lKey] = true;
+            var lNorm = normalizeLiveMessage({
+              id: lKey,
+              type: 'like',
+              nickname: lNick,
+              likeCount: lCount,
+              content: lCount > 1 ? ('赞了直播 ' + lCount + ' 次') : '赞了直播'
+            });
+            interactionMessages.push(lNorm);
+            pendingSyncMessages.push(lNorm);
+          }
+          continue;
+        }
+
+        // 4. Enter: "青** 来了" or "青** 进入了直播间"
+        var enterMatch = fullText.match(/^(?:[+*#]?\d+\s*)?([^\s:：]+)\s+(来了|进入了?直播间)$/);
+        if (enterMatch) {
+          var eNick = enterMatch[1].trim();
+          var eKey = 'dom:enter:' + eNick;
+          if (!interactionSeenMsgIds[eKey]) {
+            interactionSeenMsgIds[eKey] = true;
+            var eNorm = normalizeLiveMessage({
+              id: eKey,
+              type: 'enter',
+              nickname: eNick,
+              content: '来了'
+            });
+            interactionMessages.push(eNorm);
+            pendingSyncMessages.push(eNorm);
+          }
+          continue;
+        }
+      }
+    } catch (e) {}
   }
 
   function publishLiveState() {
@@ -980,6 +1144,7 @@
   }
 
   function syncLiveInteraction(force) {
+    scanDOMLiveMessages();
     var now = Date.now();
     if (!force && now > lastSyncTime && now - lastSyncTime < 800 && pendingSyncMessages.length < 15) {
       return;

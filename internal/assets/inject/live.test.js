@@ -512,3 +512,86 @@ test('domLiveStats correctly extracts onlineCount when streaming as anchor with 
   assert.equal(payload.onlineCount, 1200, 'onlineCount should be 1200 from 在看 text');
   assert.equal(payload.heat, 5000, 'heat should be 5000');
 });
+
+test('normalizeLiveMessage recognizes gift objects from rewardInfo and formats real data', async () => {
+  const { sandbox, requests } = loadLive();
+
+  sandbox.__wx_channels_capture_live_data__('getLiveMsg', {
+    msgList: [
+      { clientMsgId: 'g-1', nickname: '粉丝小明', rewardInfo: { rewardName: '爱心礼物', rewardCount: 1 } },
+      { clientMsgId: 'c-1', nickname: '观众阿杰', content: '太帅了' },
+      { clientMsgId: 'g-2', nickname: '大佬B', content: '送了 鲜花 x10' }
+    ]
+  }, { liveId: 'live_real_data_test' });
+
+  const syncRequests = requests.filter(r => r.url.endsWith('/live_interaction'));
+  assert.ok(syncRequests.length >= 1);
+  const payload = JSON.parse(syncRequests[syncRequests.length - 1].options.body);
+
+  assert.equal(payload.messages.length, 3);
+  assert.equal(payload.messages[0].type, 'gift');
+  assert.equal(payload.messages[0].giftName, '爱心礼物');
+  assert.equal(payload.messages[0].formatted, '粉丝小明 送了 爱心礼物');
+
+  assert.equal(payload.messages[1].type, 'danmaku');
+  assert.equal(payload.messages[1].content, '太帅了');
+  assert.equal(payload.messages[1].formatted, '观众阿杰 评论: 太帅了');
+
+  assert.equal(payload.messages[2].type, 'gift');
+  assert.equal(payload.messages[2].giftName, '鲜花');
+  assert.equal(payload.messages[2].giftCount, 10);
+});
+
+test('scanDOMLiveMessages extracts real comments, gifts and enters from DOM', async () => {
+  const { sandbox, requests } = loadLive();
+
+  sandbox.document.mockQueryAll = (selector) => {
+    if (selector.includes('chat') || selector.includes('div, p')) {
+      return [
+        {
+          textContent: '青** 来了',
+          children: [],
+          getBoundingClientRect: () => ({ top: 500, left: 100, width: 120, height: 24 })
+        },
+        {
+          textContent: '+5 黄淇珺: 下面的手放哪里？',
+          children: [],
+          getBoundingClientRect: () => ({ top: 530, left: 100, width: 200, height: 24 })
+        },
+        {
+          textContent: '某某某 送了 爱心礼物',
+          children: [],
+          getBoundingClientRect: () => ({ top: 560, left: 100, width: 180, height: 24 })
+        }
+      ];
+    }
+    return [];
+  };
+
+  sandbox.__wx_channels_capture_live_data__('finderGetLiveInfo', {
+    liveInfo: { liveId: 'live-dom-test' }
+  });
+
+  const syncRequests = requests.filter(r => r.url.endsWith('/live_interaction'));
+  assert.ok(syncRequests.length >= 1);
+  const payload = JSON.parse(syncRequests[syncRequests.length - 1].options.body);
+
+  const msgs = payload.messages;
+  assert.ok(msgs.length >= 3);
+
+  const enter = msgs.find(m => m.type === 'enter');
+  assert.ok(enter);
+  assert.equal(enter.nickname, '青**');
+
+  const comment = msgs.find(m => m.type === 'danmaku');
+  assert.ok(comment);
+  assert.equal(comment.nickname, '黄淇珺');
+  assert.equal(comment.content, '下面的手放哪里？');
+  assert.equal(comment.formatted, '黄淇珺 评论: 下面的手放哪里？');
+
+  const gift = msgs.find(m => m.type === 'gift');
+  assert.ok(gift);
+  assert.equal(gift.nickname, '某某某');
+  assert.equal(gift.giftName, '爱心礼物');
+  assert.equal(gift.formatted, '某某某 送了 爱心礼物');
+});
