@@ -595,3 +595,81 @@ test('scanDOMLiveMessages extracts real comments, gifts and enters from DOM', as
   assert.equal(gift.giftName, '爱心礼物');
   assert.equal(gift.formatted, '某某某 送了 爱心礼物');
 });
+
+test('type 10005 maps to enter room instead of share room', async () => {
+  const { sandbox, requests } = loadLive();
+
+  sandbox.__wx_channels_capture_live_data__('getLiveMsg', {
+    msgList: [
+      { clientMsgId: 'm-10005-1', type: 10005, nickname: '宽**' },
+      { clientMsgId: 'm-10005-2', type: 10005, nickname: '丁**' },
+      { clientMsgId: 'm-share-real', type: 'share', nickname: '老李', content: '分享了直播间' }
+    ]
+  }, { liveId: 'live-type-10005-test' });
+
+  const syncRequests = requests.filter(r => r.url.endsWith('/live_interaction'));
+  assert.ok(syncRequests.length >= 1);
+  const payload = JSON.parse(syncRequests[syncRequests.length - 1].options.body);
+
+  assert.equal(payload.messages[0].type, 'enter', 'type 10005 must be mapped to enter');
+  assert.equal(payload.messages[0].nickname, '宽**');
+  assert.equal(payload.messages[0].formatted, '宽** 进入了直播间');
+
+  assert.equal(payload.messages[1].type, 'enter', 'type 10005 must be mapped to enter');
+  assert.equal(payload.messages[1].nickname, '丁**');
+  assert.equal(payload.messages[1].formatted, '丁** 进入了直播间');
+
+  assert.equal(payload.messages[2].type, 'share');
+  assert.equal(payload.messages[2].nickname, '老李');
+});
+
+test('scanDOMLiveMessages handles fan badge with spaces, replies, and reservations', async () => {
+  const { sandbox, requests } = loadLive();
+
+  sandbox.document.mockQueryAll = (selector) => {
+    if (selector.includes('chat') || selector.includes('div, p')) {
+      return [
+        {
+          textContent: '+2 汤粉 贺**: 小心封号',
+          children: [],
+          getBoundingClientRect: () => ({ top: 500, left: 100, width: 220, height: 24 })
+        },
+        {
+          textContent: '+6 c** 回复 思**: 不是，是很有名的',
+          children: [],
+          getBoundingClientRect: () => ({ top: 530, left: 100, width: 260, height: 24 })
+        },
+        {
+          textContent: 'I** 预约了下一场直播',
+          children: [],
+          getBoundingClientRect: () => ({ top: 560, left: 100, width: 180, height: 24 })
+        }
+      ];
+    }
+    return [];
+  };
+
+  sandbox.__wx_channels_capture_live_data__('finderGetLiveInfo', {
+    liveInfo: { liveId: 'live-dom-detail-test' }
+  });
+
+  const syncRequests = requests.filter(r => r.url.endsWith('/live_interaction'));
+  assert.ok(syncRequests.length >= 1);
+  const payload = JSON.parse(syncRequests[syncRequests.length - 1].options.body);
+
+  const msgs = payload.messages;
+  assert.ok(msgs.length >= 3);
+
+  const comment1 = msgs.find(m => m.content === '小心封号');
+  assert.ok(comment1);
+  assert.equal(comment1.nickname, '汤粉 贺**');
+
+  const reply = msgs.find(m => m.content === '不是，是很有名的');
+  assert.ok(reply);
+  assert.equal(reply.nickname, 'c** 回复 思**');
+
+  const reserve = msgs.find(m => m.type === 'reserve');
+  assert.ok(reserve);
+  assert.equal(reserve.nickname, 'I**');
+  assert.equal(reserve.content, '预约了下一场直播');
+});

@@ -244,8 +244,25 @@ func TestLiveInteraction_MessageFormattingAndRealDataLog(t *testing.T) {
 		Type:     "enter",
 		Nickname: "青**",
 	}
-	if logEnter := FormatLiveMessageLog(enterMsg); logEnter != "[直播互动] [进房] 青** 来了" {
+	if logEnter := FormatLiveMessageLog(enterMsg); logEnter != "[直播互动] [进房] 青** 进入了直播间" {
 		t.Fatalf("unexpected enter log: %s", logEnter)
+	}
+
+	enterMsg2 := &LiveMessage{
+		Type:     "enter",
+		Nickname: "六**",
+		Content:  "来了",
+	}
+	if logEnter2 := FormatLiveMessageLog(enterMsg2); logEnter2 != "[直播互动] [进房] 六** 来了" {
+		t.Fatalf("unexpected enter log: %s", logEnter2)
+	}
+
+	reserveMsg := &LiveMessage{
+		Type:     "reserve",
+		Nickname: "I**",
+	}
+	if logReserve := FormatLiveMessageLog(reserveMsg); logReserve != "[直播互动] [预约] I** 预约了下一场直播" {
+		t.Fatalf("unexpected reserve log: %s", logReserve)
 	}
 
 	// 5. 测试 UpdateLiveInteraction 返回新增消息并填充 Formatted 字段

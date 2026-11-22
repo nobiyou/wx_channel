@@ -935,18 +935,20 @@
 
     var numT = Number(t);
     var msgType = 'danmaku';
-    if (numT === 2 || numT === 10002 || t === 'like') msgType = 'like';
-    else if (numT === 3 || numT === 10003 || t === 'enter' || t === 'join') msgType = 'enter';
-    else if (numT === 4 || numT === 10001 || t === 'gift' || t === 'reward') msgType = 'gift';
+    if (numT === 2 || numT === 10002 || numT === 20006 || t === 'like') msgType = 'like';
+    else if (numT === 3 || numT === 1000 || numT === 10003 || numT === 10005 || t === 'enter' || t === 'join') msgType = 'enter';
+    else if (numT === 4 || numT === 10001 || numT === 20009 || numT === 20013 || t === 'gift' || t === 'reward') msgType = 'gift';
     else if (numT === 5 || numT === 10004 || t === 'follow') msgType = 'follow';
     else if (numT === 6 || numT === 20001 || t === 'product' || t === 'shop') msgType = 'product';
-    else if (numT === 7 || numT === 10005 || t === 'share') msgType = 'share';
+    else if (numT === 20031) msgType = 'levelup';
+    else if (t === 'share') msgType = 'share';
     else if (giftName) {
       msgType = 'gift';
     } else if (content) {
       if (/送出|送了|赠送/.test(content)) msgType = 'gift';
       else if (/赞了直播|赞了/.test(content)) msgType = 'like';
       else if (/来了|进入了?直播间/.test(content)) msgType = 'enter';
+      else if (/预约了/.test(content)) msgType = 'reserve';
       else if (/关注了/.test(content)) msgType = 'follow';
       else if (/分享了/.test(content)) msgType = 'share';
       else if (/正在去买|正在购买|拍下了/.test(content)) msgType = 'product';
@@ -969,7 +971,9 @@
         content = likeCount > 1 ? ('赞了直播 ' + likeCount + ' 次') : '赞了直播';
       }
     } else if (msgType === 'enter') {
-      if (!content) content = '来了';
+      if (!content) content = '进入了直播间';
+    } else if (msgType === 'reserve') {
+      if (!content) content = '预约了下一场直播';
     } else if (msgType === 'follow') {
       if (!content) content = '关注了主播';
     } else if (msgType === 'share') {
@@ -984,7 +988,9 @@
     } else if (msgType === 'like') {
       formatted = nickname + ' ' + (content || '赞了直播');
     } else if (msgType === 'enter') {
-      formatted = nickname + ' 来了';
+      formatted = nickname + ' ' + (content || '进入了直播间');
+    } else if (msgType === 'reserve') {
+      formatted = nickname + ' ' + (content || '预约了下一场直播');
     } else if (msgType === 'follow') {
       formatted = nickname + ' 关注了主播';
     } else if (msgType === 'share') {
@@ -1057,8 +1063,8 @@
           continue;
         }
 
-        // 2. Comment: "黄淇珺: 下面的手放哪里？" or "+5 黄淇珺: 下面的手放哪里？"
-        var commentMatch = fullText.match(/^(?:[+*#]?\d+\s*)?([^:：\s]+)\s*[:：]\s*(.+)$/);
+        // 2. Comment: "黄淇珺: 下面的手放哪里？" or "+5 黄淇珺: 下面的手放哪里？" or "+2 汤粉 贺**: 小心封号"
+        var commentMatch = fullText.match(/^(?:[+*#]?\d+\s*)?([^:：]+?)\s*[:：]\s*(.+)$/);
         if (commentMatch) {
           var cNick = commentMatch[1].trim();
           var cContent = commentMatch[2].trim();
@@ -1098,8 +1104,8 @@
           continue;
         }
 
-        // 4. Enter: "青** 来了" or "青** 进入了直播间"
-        var enterMatch = fullText.match(/^(?:[+*#]?\d+\s*)?([^\s:：]+)\s+(来了|进入了?直播间)$/);
+        // 4. Enter: "青** 来了" or "六** 来了" or "宽** 进入了直播间"
+        var enterMatch = fullText.match(/^(?:[+*#]?\d+\s*)?(.+?)\s+(来了|进入了?直播间)$/);
         if (enterMatch) {
           var eNick = enterMatch[1].trim();
           var eKey = 'dom:enter:' + eNick;
@@ -1109,10 +1115,29 @@
               id: eKey,
               type: 'enter',
               nickname: eNick,
-              content: '来了'
+              content: enterMatch[2].trim()
             });
             interactionMessages.push(eNorm);
             pendingSyncMessages.push(eNorm);
+          }
+          continue;
+        }
+
+        // 5. Reserve: "I** 预约了下一场直播"
+        var reserveMatch = fullText.match(/^(?:[+*#]?\d+\s*)?(.+?)\s+(预约了下一场直播|预约了直播)$/);
+        if (reserveMatch) {
+          var rNick = reserveMatch[1].trim();
+          var rKey = 'dom:reserve:' + rNick;
+          if (!interactionSeenMsgIds[rKey]) {
+            interactionSeenMsgIds[rKey] = true;
+            var rNorm = normalizeLiveMessage({
+              id: rKey,
+              type: 'reserve',
+              nickname: rNick,
+              content: reserveMatch[2].trim()
+            });
+            interactionMessages.push(rNorm);
+            pendingSyncMessages.push(rNorm);
           }
           continue;
         }

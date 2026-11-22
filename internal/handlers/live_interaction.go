@@ -123,10 +123,16 @@ func FormatLiveMessageText(msg *LiveMessage) string {
 		return fmt.Sprintf("%s 赞了直播", nick)
 
 	case "enter":
-		if content != "" && !strings.Contains(content, "来") && !strings.Contains(content, "进") {
+		if content != "" && (strings.Contains(content, "进") || strings.Contains(content, "来")) {
 			return fmt.Sprintf("%s %s", nick, content)
 		}
-		return fmt.Sprintf("%s 来了", nick)
+		return fmt.Sprintf("%s 进入了直播间", nick)
+
+	case "reserve":
+		if content != "" {
+			return fmt.Sprintf("%s %s", nick, content)
+		}
+		return fmt.Sprintf("%s 预约了下一场直播", nick)
 
 	case "follow":
 		return fmt.Sprintf("%s 关注了主播", nick)
@@ -184,7 +190,16 @@ func FormatLiveMessageLog(msg *LiveMessage) string {
 		return fmt.Sprintf("[直播互动] [点赞] %s 赞了直播", nick)
 
 	case "enter":
-		return fmt.Sprintf("[直播互动] [进房] %s 来了", nick)
+		if content != "" && strings.Contains(content, "来") {
+			return fmt.Sprintf("[直播互动] [进房] %s %s", nick, content)
+		}
+		return fmt.Sprintf("[直播互动] [进房] %s 进入了直播间", nick)
+
+	case "reserve":
+		if content != "" {
+			return fmt.Sprintf("[直播互动] [预约] %s %s", nick, content)
+		}
+		return fmt.Sprintf("[直播互动] [预约] %s 预约了下一场直播", nick)
 
 	case "follow":
 		return fmt.Sprintf("[直播互动] [关注] %s 关注了主播", nick)
