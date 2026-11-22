@@ -70,6 +70,12 @@ function loadLive() {
       querySelector(selector) {
         return selector.indexOf('.host__info') >= 0 ? currentContainer : null;
       },
+      querySelectorAll(selector) {
+        if (typeof this.mockQueryAll === 'function') {
+          return this.mockQueryAll(selector);
+        }
+        return [];
+      },
     },
     navigator: { userAgent: 'live-test' },
     location: { href: 'https://channels.weixin.qq.com/web/pages/live', origin: 'https://channels.weixin.qq.com' },
@@ -333,4 +339,75 @@ test('like count accumulates from like messages when API reports 0', async () =>
   assert.ok(syncRequests.length >= 1);
   const payload = JSON.parse(syncRequests[syncRequests.length - 1].options.body);
   assert.equal(payload.likeCount, 20, 'accumulated like count should be 8 + 12 = 20');
+});
+
+test('semantic live message recognition identifies likes, enters, follows and shares from text', async () => {
+  const { sandbox, requests } = loadLive();
+
+  sandbox.__wx_channels_capture_live_data__('getLiveMsg', {
+    msgList: [
+      { clientMsgId: 'm-enter', content: 'K** 来了', nickname: '观众K' },
+      { clientMsgId: 'm-like-1', content: 'I** 赞了直播', nickname: '观众I' },
+      { clientMsgId: 'm-reply', content: '不认识', nickname: '观众A' },
+      { clientMsgId: 'm-like-2', content: 'W** 赞了直播', nickname: '观众W' },
+      { clientMsgId: 'm-share', content: '分享了直播间', nickname: '观众S' },
+      { clientMsgId: 'm-follow', content: '关注了主播', nickname: '观众F' }
+    ]
+  }, { liveId: '1214318328468018881' });
+
+  const syncRequests = requests.filter(r => r.url.endsWith('/live_interaction'));
+  assert.ok(syncRequests.length >= 1);
+  const payload = JSON.parse(syncRequests[syncRequests.length - 1].options.body);
+
+  assert.equal(payload.messages[0].type, 'enter');
+  assert.equal(payload.messages[1].type, 'like');
+  assert.equal(payload.messages[2].type, 'danmaku');
+  assert.equal(payload.messages[3].type, 'like');
+  assert.equal(payload.messages[4].type, 'share');
+  assert.equal(payload.messages[5].type, 'follow');
+  assert.equal(payload.likeCount, 2, '2 like messages should result in likeCount = 2');
+});
+
+test('domLiveStats extracts viewerCount, heat, productCount, shareCount, and likeCount from live DOM', async () => {
+  const { sandbox, requests } = loadLive();
+
+  sandbox.document.mockQueryAll = (selector) => {
+    if (selector.includes('.host__info') || selector.includes('LiveStat') || selector.includes('header')) {
+      return [{ textContent: '9.5万人看过 · 227热度 >' }];
+    }
+    if (selector.includes('button, div, span, a, p')) {
+      return [
+        {
+          textContent: '349',
+          getBoundingClientRect: () => ({ top: 760, left: 880, width: 40, height: 40 })
+        },
+        {
+          textContent: '489',
+          getBoundingClientRect: () => ({ top: 760, left: 930, width: 40, height: 40 })
+        },
+        {
+          textContent: '2.3万',
+          getBoundingClientRect: () => ({ top: 760, left: 980, width: 40, height: 40 })
+        }
+      ];
+    }
+    return [];
+  };
+
+  sandbox.__wx_channels_capture_live_data__('finderGetLiveInfo', {
+    liveInfo: { liveId: '1214318328468018881', totalViewerCount: 94434 },
+    bizUserInfo: { bizNickname: 'KPL王者荣耀职业联赛' },
+    liveCdnUrl: 'https://stream.example/kpl.flv'
+  });
+
+  const syncRequests = requests.filter(r => r.url.endsWith('/live_interaction'));
+  assert.ok(syncRequests.length >= 1);
+  const payload = JSON.parse(syncRequests[syncRequests.length - 1].options.body);
+
+  assert.equal(payload.viewerCount, 95000, 'viewerCount should update from 94434 to 9.5万 (95000)');
+  assert.equal(payload.onlineCount, 95000, 'onlineCount should match viewerCount');
+  assert.equal(payload.heat, 227, 'heat should be 227');
+  assert.equal(payload.productCount, 349, 'productCount should be 349');
+  assert.equal(payload.shareCount, 489, 'shareCount should be 489');
+  assert.equal(payload.likeCount, 23000, 'likeCount should be 2.3万 (23000)');
 });

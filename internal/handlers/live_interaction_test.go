@@ -15,13 +15,16 @@ func TestLiveInteractionStore(t *testing.T) {
 
 	// 模拟第一次同步
 	snapshot1 := &LiveInteractionSnapshot{
-		LiveID:      "live_1001",
-		Anchor:      "科技先锋",
-		Title:       "新品发布会直播",
-		Status:      "living",
-		OnlineCount: 1500,
-		LikeCount:   3000,
-		ViewerCount: 12000,
+		LiveID:       "live_1001",
+		Anchor:       "科技先锋",
+		Title:        "新品发布会直播",
+		Status:       "living",
+		OnlineCount:  1500,
+		LikeCount:    3000,
+		ViewerCount:  12000,
+		Heat:         227,
+		ShareCount:   489,
+		ProductCount: 349,
 		Messages: []LiveMessage{
 			{ID: "m1", Type: "danmaku", Nickname: "用户A", Content: "大家好", Timestamp: time.Now().Unix()},
 			{ID: "m2", Type: "enter", Nickname: "用户B", Timestamp: time.Now().Unix()},
@@ -35,6 +38,9 @@ func TestLiveInteractionStore(t *testing.T) {
 	}
 	if state.LiveID != "live_1001" || state.OnlineCount != 1500 {
 		t.Fatalf("unexpected state: %+v", state)
+	}
+	if state.Heat != 227 || state.ShareCount != 489 || state.ProductCount != 349 {
+		t.Fatalf("unexpected stats: heat=%d share=%d product=%d", state.Heat, state.ShareCount, state.ProductCount)
 	}
 	if len(state.Messages) != 2 {
 		t.Fatalf("expected 2 messages, got %d", len(state.Messages))
@@ -70,13 +76,16 @@ func TestLiveInteraction_PreservesNonZeroStatsOnZeroSnapshot(t *testing.T) {
 	ResetLiveInteraction()
 
 	snapshot1 := &LiveInteractionSnapshot{
-		LiveID:      "1214318328468018881",
-		Anchor:      "KPL王者荣耀职业联赛",
-		Title:       "2026王者荣耀洲际争霸赛D3",
-		Status:      "living",
-		OnlineCount: 8888,
-		LikeCount:   66666,
-		ViewerCount: 50000,
+		LiveID:       "1214318328468018881",
+		Anchor:       "KPL王者荣耀职业联赛",
+		Title:        "2026王者荣耀洲际争霸赛D3",
+		Status:       "living",
+		OnlineCount:  8888,
+		LikeCount:    66666,
+		ViewerCount:  50000,
+		Heat:         227,
+		ShareCount:   489,
+		ProductCount: 349,
 		Messages: []LiveMessage{
 			{ID: "m1", Type: "danmaku", Content: "冲冲冲"},
 		},
@@ -96,9 +105,9 @@ func TestLiveInteraction_PreservesNonZeroStatsOnZeroSnapshot(t *testing.T) {
 	UpdateLiveInteraction(snapshot2)
 
 	state := GetLatestLiveInteraction()
-	if state.OnlineCount != 8888 || state.LikeCount != 66666 || state.ViewerCount != 50000 {
-		t.Fatalf("expected preserved non-zero stats, got online=%d like=%d viewer=%d",
-			state.OnlineCount, state.LikeCount, state.ViewerCount)
+	if state.OnlineCount != 8888 || state.LikeCount != 66666 || state.ViewerCount != 50000 || state.Heat != 227 || state.ShareCount != 489 || state.ProductCount != 349 {
+		t.Fatalf("expected preserved non-zero stats, got online=%d like=%d viewer=%d heat=%d share=%d product=%d",
+			state.OnlineCount, state.LikeCount, state.ViewerCount, state.Heat, state.ShareCount, state.ProductCount)
 	}
 	if state.Title != "2026王者荣耀洲际争霸赛D3" {
 		t.Fatalf("expected preserved title, got %s", state.Title)

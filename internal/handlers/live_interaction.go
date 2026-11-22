@@ -27,17 +27,20 @@ type LiveMessage struct {
 
 // LiveInteractionSnapshot 直播实时互动与热度快照
 type LiveInteractionSnapshot struct {
-	LiveID      string                   `json:"liveId"`
-	Anchor      string                   `json:"anchor"`
-	Title       string                   `json:"title"`
-	Status      string                   `json:"status"` // living, ended, unknown
-	StreamURL   string                   `json:"streamUrl,omitempty"`
-	OnlineCount int                      `json:"onlineCount"`
-	LikeCount   int                      `json:"likeCount"`
-	ViewerCount int                      `json:"viewerCount"`
-	GoodsList   []map[string]interface{} `json:"goodsList,omitempty"`
-	Messages    []LiveMessage            `json:"messages,omitempty"`
-	UpdatedAt   time.Time                `json:"updatedAt"`
+	LiveID       string                   `json:"liveId"`
+	Anchor       string                   `json:"anchor"`
+	Title        string                   `json:"title"`
+	Status       string                   `json:"status"` // living, ended, unknown
+	StreamURL    string                   `json:"streamUrl,omitempty"`
+	OnlineCount  int                      `json:"onlineCount"`
+	LikeCount    int                      `json:"likeCount"`
+	ViewerCount  int                      `json:"viewerCount"`
+	Heat         int                      `json:"heat"`
+	ShareCount   int                      `json:"shareCount"`
+	ProductCount int                      `json:"productCount"`
+	GoodsList    []map[string]interface{} `json:"goodsList,omitempty"`
+	Messages     []LiveMessage            `json:"messages,omitempty"`
+	UpdatedAt    time.Time                `json:"updatedAt"`
 }
 
 var (
@@ -88,6 +91,15 @@ func UpdateLiveInteraction(snapshot *LiveInteractionSnapshot) {
 		if snapshot.ViewerCount == 0 && liveLatestState.ViewerCount > 0 {
 			snapshot.ViewerCount = liveLatestState.ViewerCount
 		}
+		if snapshot.Heat == 0 && liveLatestState.Heat > 0 {
+			snapshot.Heat = liveLatestState.Heat
+		}
+		if snapshot.ShareCount == 0 && liveLatestState.ShareCount > 0 {
+			snapshot.ShareCount = liveLatestState.ShareCount
+		}
+		if snapshot.ProductCount == 0 && liveLatestState.ProductCount > 0 {
+			snapshot.ProductCount = liveLatestState.ProductCount
+		}
 		if snapshot.Anchor == "" && liveLatestState.Anchor != "" {
 			snapshot.Anchor = liveLatestState.Anchor
 		}
@@ -100,6 +112,13 @@ func UpdateLiveInteraction(snapshot *LiveInteractionSnapshot) {
 		if len(snapshot.GoodsList) == 0 && len(liveLatestState.GoodsList) > 0 {
 			snapshot.GoodsList = liveLatestState.GoodsList
 		}
+	}
+
+	if snapshot.ViewerCount == 0 && snapshot.OnlineCount > 0 {
+		snapshot.ViewerCount = snapshot.OnlineCount
+	}
+	if snapshot.OnlineCount == 0 && snapshot.ViewerCount > 0 {
+		snapshot.OnlineCount = snapshot.ViewerCount
 	}
 
 	// 记录并去重消息
@@ -180,7 +199,8 @@ func (h *UploadHandler) HandleLiveInteraction(conn *SunnyNet.HttpConn) bool {
 		_ = conn.Request.Body.Close()
 
 		UpdateLiveInteraction(&snapshot)
-		utils.Info("[直播互动] 收到状态同步: 场次=%s 在线=%d 点赞=%d 消息增量=%d", snapshot.LiveID, snapshot.OnlineCount, snapshot.LikeCount, len(snapshot.Messages))
+		utils.Info("[直播互动] 收到状态同步: 场次=%s 观看=%d 点赞=%d 热度=%d 在线=%d 分享=%d 带货=%d 消息增量=%d",
+			snapshot.LiveID, snapshot.ViewerCount, snapshot.LikeCount, snapshot.Heat, snapshot.OnlineCount, snapshot.ShareCount, snapshot.ProductCount, len(snapshot.Messages))
 
 		h.sendJSONResponse(conn, http.StatusOK, map[string]interface{}{
 			"success": true,

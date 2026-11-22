@@ -26,6 +26,9 @@
     onlineCount: 0,
     likeCount: 0,
     viewerCount: 0,
+    heat: 0,
+    shareCount: 0,
+    productCount: 0,
     accumulatedLikes: 0,
     goodsList: [],
     button: null,
@@ -296,15 +299,25 @@
   }
 
   function domLiveStats() {
-    var result = { onlineCount: 0, viewerCount: 0, likeCount: 0 };
+    var result = {
+      onlineCount: 0,
+      viewerCount: 0,
+      heat: 0,
+      likeCount: 0,
+      shareCount: 0,
+      productCount: 0
+    };
     if (typeof document === 'undefined' || !document.querySelectorAll) return result;
     try {
+      // 1. Scan header and general stat containers for viewers, online and heat
       var statSelectors = [
         '.host__info [class*="desc"]',
         '.host__info [class*="count"]',
         '.host__info [class*="viewer"]',
         '.host__info [class*="sub"]',
         '.host__info [class*="extra"]',
+        '.host__info',
+        '[class*="host__info"]',
         '[class*="LiveStat"]',
         '[class*="live-stat"]',
         '[class*="stat-box"]',
@@ -312,41 +325,158 @@
         '[class*="online-count"]',
         '[class*="viewer-count"]',
         '[class*="header"] [class*="count"]',
-        '[class*="header"] [class*="desc"]'
+        '[class*="header"] [class*="desc"]',
+        '[class*="header"]'
       ];
+      var textsToCheck = [];
       for (var i = 0; i < statSelectors.length; i++) {
         var nodes = document.querySelectorAll(statSelectors[i]);
         for (var j = 0; j < nodes.length; j++) {
-          var t = nodes[j].textContent || '';
-          if (!t) continue;
-          if (/人在看|在线/i.test(t)) {
-            var n = parseCountNumber(t);
-            if (n > 0) result.onlineCount = Math.max(result.onlineCount, n);
-          } else if (/人看过|看过|观看/i.test(t)) {
-            var v = parseCountNumber(t);
-            if (v > 0) result.viewerCount = Math.max(result.viewerCount, v);
+          var t = (nodes[j].textContent || '').trim();
+          if (t && t.length < 120) textsToCheck.push(t);
+        }
+      }
+
+      // If needed, check elements near the top of the page
+      if (document.body && typeof document.body.querySelectorAll === 'function') {
+        var topNodes = document.body.querySelectorAll('header, div, span, p');
+        for (var tn = 0; tn < topNodes.length; tn++) {
+          var node = topNodes[tn];
+          var rect = node.getBoundingClientRect ? node.getBoundingClientRect() : null;
+          if (rect && rect.top >= 0 && rect.top <= 180 && rect.width > 0) {
+            var rawT = (node.textContent || '').trim();
+            if (rawT && rawT.length < 80 && (/看过|在看|在线|热度|人气/.test(rawT))) {
+              textsToCheck.push(rawT);
+            }
           }
         }
       }
 
+      for (var s = 0; s < textsToCheck.length; s++) {
+        var str = textsToCheck[s];
+        // 9.5万人看过 / 9.5万看过 / 9.5万观看
+        var viewerMatch = str.match(/([\d.]+)\s*([万wW亿]?)\s*(?:人看过|看过|观看)/);
+        if (viewerMatch) {
+          var v = parseCountNumber(viewerMatch[1] + (viewerMatch[2] || ''));
+          if (v > 0) result.viewerCount = Math.max(result.viewerCount, v);
+        }
+        // xx人在看 / xx在线
+        var onlineMatch = str.match(/([\d.]+)\s*([万wW亿]?)\s*(?:人在看|在看|在线)/);
+        if (onlineMatch) {
+          var o = parseCountNumber(onlineMatch[1] + (onlineMatch[2] || ''));
+          if (o > 0) result.onlineCount = Math.max(result.onlineCount, o);
+        }
+        // 227热度 / 227人气
+        var heatMatch = str.match(/([\d.]+)\s*([万wW亿]?)\s*(?:热度|人气)/);
+        if (heatMatch) {
+          var h = parseCountNumber(heatMatch[1] + (heatMatch[2] || ''));
+          if (h > 0) result.heat = Math.max(result.heat, h);
+        }
+      }
+
+      // 2. Scan like, share and product via semantic selectors
       var likeSelectors = [
-        '[class*="like"] [class*="count"]',
-        '[class*="like-count"]',
-        '[class*="likeCount"]',
-        '[class*="like"] [class*="num"]',
-        '[class*="like-num"]',
-        '[class*="likeNum"]',
-        '[class*="bottom"] [class*="like"]',
-        '[class*="action"] [class*="like"]'
+        '[aria-label*="赞"]',
+        '[title*="赞"]',
+        '[class*="like"]',
+        '[class*="heart"]',
+        '[class*="zan"]'
       ];
-      for (var k = 0; k < likeSelectors.length; k++) {
-        var lNodes = document.querySelectorAll(likeSelectors[k]);
-        for (var m = 0; m < lNodes.length; m++) {
-          var lt = lNodes[m].textContent || '';
+      for (var l = 0; l < likeSelectors.length; l++) {
+        var lNodes = document.querySelectorAll(likeSelectors[l]);
+        for (var lm = 0; lm < lNodes.length; lm++) {
+          var lt = (lNodes[lm].textContent || '').trim();
           if (lt) {
             var ln = parseCountNumber(lt);
             if (ln > 0) result.likeCount = Math.max(result.likeCount, ln);
           }
+        }
+      }
+
+      var shareSelectors = [
+        '[aria-label*="分享"]',
+        '[title*="分享"]',
+        '[class*="share"]',
+        '[class*="forward"]'
+      ];
+      for (var sh = 0; sh < shareSelectors.length; sh++) {
+        var shNodes = document.querySelectorAll(shareSelectors[sh]);
+        for (var shm = 0; shm < shNodes.length; shm++) {
+          var sht = (shNodes[shm].textContent || '').trim();
+          if (sht) {
+            var shn = parseCountNumber(sht);
+            if (shn > 0) result.shareCount = Math.max(result.shareCount, shn);
+          }
+        }
+      }
+
+      var prodSelectors = [
+        '[aria-label*="商品"]',
+        '[aria-label*="橱窗"]',
+        '[aria-label*="带货"]',
+        '[title*="商品"]',
+        '[title*="橱窗"]',
+        '[class*="goods"]',
+        '[class*="product"]',
+        '[class*="shop"]'
+      ];
+      for (var pr = 0; pr < prodSelectors.length; pr++) {
+        var prNodes = document.querySelectorAll(prodSelectors[pr]);
+        for (var prm = 0; prm < prNodes.length; prm++) {
+          var prt = (prNodes[prm].textContent || '').trim();
+          if (prt) {
+            var prn = parseCountNumber(prt);
+            if (prn > 0) result.productCount = Math.max(result.productCount, prn);
+          }
+        }
+      }
+
+      // 3. Positional fallback for bottom toolbar buttons (left: product, middle: share, right: like)
+      var winH = (typeof window !== 'undefined' && window.innerHeight) || 800;
+      var winW = (typeof window !== 'undefined' && window.innerWidth) || 1200;
+      var bottomCandidates = [];
+
+      var candidateEls = document.querySelectorAll('button, div, span, a, p');
+      for (var cIdx = 0; cIdx < candidateEls.length; cIdx++) {
+        var cEl = candidateEls[cIdx];
+        if (cEl.children && cEl.children.length > 2) continue;
+        var rawTxt = (cEl.textContent || '').trim();
+        if (!rawTxt) continue;
+        var numMatch = rawTxt.match(/^([\d.]+)\s*([万wW亿]?)\+?$/);
+        if (!numMatch) continue;
+
+        var bRect = cEl.getBoundingClientRect ? cEl.getBoundingClientRect() : null;
+        if (!bRect) continue;
+        if (bRect.top >= winH - 160 && bRect.left >= winW * 0.35 && bRect.width > 0 && bRect.height > 0) {
+          var isDup = false;
+          for (var d = 0; d < bottomCandidates.length; d++) {
+            if (Math.abs(bottomCandidates[d].left - bRect.left) < 15) {
+              isDup = true;
+              break;
+            }
+          }
+          if (!isDup) {
+            bottomCandidates.push({
+              text: rawTxt,
+              num: parseCountNumber(rawTxt),
+              left: bRect.left,
+              top: bRect.top
+            });
+          }
+        }
+      }
+
+      if (bottomCandidates.length > 0) {
+        bottomCandidates.sort(function (a, b) { return a.left - b.left; });
+        if (bottomCandidates.length >= 3) {
+          if (!result.productCount) result.productCount = bottomCandidates[bottomCandidates.length - 3].num;
+          if (!result.shareCount) result.shareCount = bottomCandidates[bottomCandidates.length - 2].num;
+          if (!result.likeCount) result.likeCount = bottomCandidates[bottomCandidates.length - 1].num;
+        } else if (bottomCandidates.length === 2) {
+          if (!result.shareCount) result.shareCount = bottomCandidates[0].num;
+          if (!result.likeCount) result.likeCount = bottomCandidates[1].num;
+        } else if (bottomCandidates.length === 1) {
+          if (!result.likeCount) result.likeCount = bottomCandidates[0].num;
         }
       }
     } catch (e) {}
@@ -385,6 +515,9 @@
     state.onlineCount = 0;
     state.likeCount = 0;
     state.viewerCount = 0;
+    state.heat = 0;
+    state.shareCount = 0;
+    state.productCount = 0;
     state.goodsList = [];
     interactionMessages = [];
     interactionSeenMsgIds = Object.create(null);
@@ -773,6 +906,7 @@
 
       if (norm.type === 'like') {
         var clickCount = Number(norm.likeCount || (rawMsg && (rawMsg.likeCount || rawMsg.count)) || 1);
+        if (clickCount <= 0) clickCount = 1;
         state.accumulatedLikes = (state.accumulatedLikes || 0) + clickCount;
         if (state.likeCount === 0 || state.likeCount < state.accumulatedLikes) {
           state.likeCount = state.accumulatedLikes;
@@ -799,14 +933,6 @@
     if (!item) return null;
     var obj = asObject(item);
     var t = obj.type || obj.msgType || obj.msg_type;
-    var msgType = 'danmaku';
-    if (t === 2 || t === '2' || t === 'like') msgType = 'like';
-    else if (t === 3 || t === '3' || t === 'enter' || t === 'join') msgType = 'enter';
-    else if (t === 4 || t === '4' || t === 'gift' || t === 'reward') msgType = 'gift';
-    else if (t === 5 || t === '5' || t === 'follow') msgType = 'follow';
-    else if (t === 6 || t === '6' || t === 'product' || t === 'shop') msgType = 'product';
-    else if (t === 7 || t === '7' || t === 'share') msgType = 'share';
-
     var contact = asObject(obj.contact || obj.user || obj.userInfo || obj.fromUser);
     var ext = asObject(obj.extInfo || obj.ext_info || obj.giftInfo || obj.gift_info);
     var nickname = firstText(
@@ -831,6 +957,20 @@
       obj.likeCount, obj.count, ext.likeCount, ext.count, 0
     ) || 0;
 
+    var msgType = 'danmaku';
+    if (t === 2 || t === '2' || t === 'like') msgType = 'like';
+    else if (t === 3 || t === '3' || t === 'enter' || t === 'join') msgType = 'enter';
+    else if (t === 4 || t === '4' || t === 'gift' || t === 'reward') msgType = 'gift';
+    else if (t === 5 || t === '5' || t === 'follow') msgType = 'follow';
+    else if (t === 6 || t === '6' || t === 'product' || t === 'shop') msgType = 'product';
+    else if (t === 7 || t === '7' || t === 'share') msgType = 'share';
+    else if (content) {
+      if (/赞了直播|赞了/i.test(content)) msgType = 'like';
+      else if (/来了|进入了?直播间/i.test(content)) msgType = 'enter';
+      else if (/关注了/i.test(content)) msgType = 'follow';
+      else if (/分享了/i.test(content)) msgType = 'share';
+    }
+
     return {
       id: String(obj.clientMsgId || obj.msgId || obj.seq || obj.id || ('msg_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6))),
       type: msgType,
@@ -854,6 +994,9 @@
       onlineCount: state.onlineCount || 0,
       likeCount: state.likeCount || 0,
       viewerCount: state.viewerCount || 0,
+      heat: state.heat || 0,
+      shareCount: state.shareCount || 0,
+      productCount: state.productCount || 0,
       goodsList: state.goodsList || [],
       messages: interactionMessages.slice(Math.max(0, interactionMessages.length - 100)),
       updatedAt: Date.now()
@@ -873,18 +1016,28 @@
     var batch = pendingSyncMessages.slice();
     pendingSyncMessages = [];
 
-    // Fall back to DOM stats if numbers are missing
-    if (!state.onlineCount || !state.likeCount) {
-      var domStats = domLiveStats();
-      if (!state.onlineCount) {
-        state.onlineCount = domStats.onlineCount || domStats.viewerCount || 0;
-      }
-      if (!state.viewerCount && domStats.viewerCount) {
-        state.viewerCount = domStats.viewerCount;
-      }
-      if (!state.likeCount && domStats.likeCount) {
-        state.likeCount = domStats.likeCount;
-      }
+    // Dynamically update stats from DOM whenever available
+    var domStats = domLiveStats();
+    if (domStats.viewerCount > 0 && domStats.viewerCount > state.viewerCount) {
+      state.viewerCount = domStats.viewerCount;
+    }
+    if (domStats.onlineCount > 0) {
+      state.onlineCount = domStats.onlineCount;
+    } else if (state.viewerCount > 0 && (state.onlineCount === 0 || state.onlineCount <= state.viewerCount)) {
+      state.onlineCount = state.viewerCount;
+    }
+    if (domStats.likeCount > 0 && domStats.likeCount > state.likeCount) {
+      state.likeCount = domStats.likeCount;
+      state.accumulatedLikes = Math.max(state.accumulatedLikes || 0, state.likeCount);
+    }
+    if (domStats.heat > 0) {
+      state.heat = domStats.heat;
+    }
+    if (domStats.shareCount > 0) {
+      state.shareCount = domStats.shareCount;
+    }
+    if (domStats.productCount > 0) {
+      state.productCount = domStats.productCount;
     }
 
     var payload = {
@@ -896,6 +1049,9 @@
       onlineCount: state.onlineCount || 0,
       likeCount: state.likeCount || 0,
       viewerCount: state.viewerCount || 0,
+      heat: state.heat || 0,
+      shareCount: state.shareCount || 0,
+      productCount: state.productCount || 0,
       goodsList: state.goodsList || [],
       messages: batch
     };
@@ -925,6 +1081,11 @@
       window.__wx_channels_live_observer__ = observer;
     }
     setInterval(mount, 1000);
+    setInterval(function () {
+      if (state.streamUrl || state.liveId || (state.profile && (state.profile.id || state.profile.objectId))) {
+        syncLiveInteraction(false);
+      }
+    }, 2000);
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
