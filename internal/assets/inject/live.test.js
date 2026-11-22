@@ -372,21 +372,30 @@ test('domLiveStats extracts viewerCount, heat, productCount, shareCount, and lik
   const { sandbox, requests } = loadLive();
 
   sandbox.document.mockQueryAll = (selector) => {
-    if (selector.includes('.host__info') || selector.includes('LiveStat') || selector.includes('header')) {
-      return [{ textContent: '9.5万人看过 · 227热度 >' }];
+    if (selector.includes('span, div, p')) {
+      return [{
+        textContent: '9.5万人看过 · 227热度 >',
+        children: []
+      }];
     }
-    if (selector.includes('button, div, span, a, p')) {
+    if (selector.includes('button, [role="button"]')) {
       return [
         {
+          getAttribute(attr) { return attr === 'aria-label' ? '商品' : ''; },
           textContent: '349',
+          children: [],
           getBoundingClientRect: () => ({ top: 760, left: 880, width: 40, height: 40 })
         },
         {
+          getAttribute(attr) { return attr === 'aria-label' ? '分享' : ''; },
           textContent: '489',
+          children: [],
           getBoundingClientRect: () => ({ top: 760, left: 930, width: 40, height: 40 })
         },
         {
+          getAttribute(attr) { return attr === 'aria-label' ? '点赞' : ''; },
           textContent: '2.3万',
+          children: [],
           getBoundingClientRect: () => ({ top: 760, left: 980, width: 40, height: 40 })
         }
       ];
@@ -410,4 +419,70 @@ test('domLiveStats extracts viewerCount, heat, productCount, shareCount, and lik
   assert.equal(payload.productCount, 349, 'productCount should be 349');
   assert.equal(payload.shareCount, 489, 'shareCount should be 489');
   assert.equal(payload.likeCount, 23000, 'likeCount should be 2.3万 (23000)');
+});
+
+test('domLiveStats avoids badge 100 concatenation and correctly parses 3746 viewers, 518 shares, 5.3w likes, 0 goods', async () => {
+  const { sandbox, requests } = loadLive();
+
+  const parentContainer = {
+    textContent: '金刚熊说康复1003746人看过 · 902热度 >',
+    children: [
+      { textContent: '金刚熊说康复', children: [] },
+      { textContent: '100', children: [] },
+      { textContent: '3746人看过 · 902热度 >', children: [] }
+    ]
+  };
+  const descChild = parentContainer.children[2];
+
+  sandbox.document.mockQueryAll = (selector) => {
+    if (selector.includes('span, div, p')) {
+      return [parentContainer, descChild];
+    }
+    if (selector.includes('button, [role="button"]')) {
+      return [
+        {
+          getAttribute(attr) { return attr === 'aria-label' ? '橱窗' : ''; },
+          textContent: '',
+          children: [],
+          getBoundingClientRect: () => ({ top: 760, left: 830, width: 40, height: 40 })
+        },
+        {
+          getAttribute(attr) { return attr === 'aria-label' ? '分享' : ''; },
+          textContent: '518',
+          children: [],
+          getBoundingClientRect: () => ({ top: 760, left: 880, width: 40, height: 40 })
+        },
+        {
+          getAttribute(attr) { return attr === 'aria-label' ? '喝彩' : ''; },
+          textContent: '17',
+          children: [],
+          getBoundingClientRect: () => ({ top: 760, left: 930, width: 40, height: 40 })
+        },
+        {
+          getAttribute(attr) { return attr === 'aria-label' ? '点赞' : ''; },
+          textContent: '5.3万',
+          children: [],
+          getBoundingClientRect: () => ({ top: 760, left: 980, width: 40, height: 40 })
+        }
+      ];
+    }
+    return [];
+  };
+
+  sandbox.__wx_channels_capture_live_data__('finderGetLiveInfo', {
+    liveInfo: { liveId: '2079009562625728690', totalViewerCount: 3000 },
+    bizUserInfo: { bizNickname: '金刚熊说康复' },
+    liveCdnUrl: 'https://stream.example/jgx.flv'
+  });
+
+  const syncRequests = requests.filter(r => r.url.endsWith('/live_interaction'));
+  assert.ok(syncRequests.length >= 1);
+  const payload = JSON.parse(syncRequests[syncRequests.length - 1].options.body);
+
+  assert.equal(payload.viewerCount, 3746, 'viewerCount must be 3746, NOT 1003746');
+  assert.equal(payload.onlineCount, 3746, 'onlineCount must be 3746');
+  assert.equal(payload.heat, 902, 'heat must be 902');
+  assert.equal(payload.shareCount, 518, 'shareCount must be 518, NOT 17');
+  assert.equal(payload.likeCount, 53000, 'likeCount must be 5.3万 (53000)');
+  assert.equal(payload.productCount, 0, 'productCount must be 0, NOT 2026');
 });

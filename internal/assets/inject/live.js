@@ -309,174 +309,144 @@
     };
     if (typeof document === 'undefined' || !document.querySelectorAll) return result;
     try {
-      // 1. Scan header and general stat containers for viewers, online and heat
-      var statSelectors = [
-        '.host__info [class*="desc"]',
-        '.host__info [class*="count"]',
-        '.host__info [class*="viewer"]',
-        '.host__info [class*="sub"]',
-        '.host__info [class*="extra"]',
-        '.host__info',
-        '[class*="host__info"]',
-        '[class*="LiveStat"]',
-        '[class*="live-stat"]',
-        '[class*="stat-box"]',
-        '[class*="stat_box"]',
-        '[class*="online-count"]',
-        '[class*="viewer-count"]',
-        '[class*="header"] [class*="count"]',
-        '[class*="header"] [class*="desc"]',
-        '[class*="header"]'
-      ];
-      var textsToCheck = [];
-      for (var i = 0; i < statSelectors.length; i++) {
-        var nodes = document.querySelectorAll(statSelectors[i]);
-        for (var j = 0; j < nodes.length; j++) {
-          var t = (nodes[j].textContent || '').trim();
-          if (t && t.length < 120) textsToCheck.push(t);
-        }
-      }
+      // 1. Scan header stats (Viewers, Online, Heat)
+      // We look ONLY for innermost / leaf elements containing the keywords to avoid
+      // concatenating adjacent sibling badges (like author reputation/credit score "100" + "3746" -> "1003746")
+      var allNodes = document.querySelectorAll('span, div, p, a, b, strong');
+      for (var n = 0; n < allNodes.length; n++) {
+        var el = allNodes[n];
+        var txt = (el.textContent || '').trim();
+        if (!txt || txt.length > 80) continue;
+        if (!/看过|在看|在线|热度|人气/.test(txt)) continue;
 
-      // If needed, check elements near the top of the page
-      if (document.body && typeof document.body.querySelectorAll === 'function') {
-        var topNodes = document.body.querySelectorAll('header, div, span, p');
-        for (var tn = 0; tn < topNodes.length; tn++) {
-          var node = topNodes[tn];
-          var rect = node.getBoundingClientRect ? node.getBoundingClientRect() : null;
-          if (rect && rect.top >= 0 && rect.top <= 180 && rect.width > 0) {
-            var rawT = (node.textContent || '').trim();
-            if (rawT && rawT.length < 80 && (/看过|在看|在线|热度|人气/.test(rawT))) {
-              textsToCheck.push(rawT);
-            }
-          }
-        }
-      }
-
-      for (var s = 0; s < textsToCheck.length; s++) {
-        var str = textsToCheck[s];
-        // 9.5万人看过 / 9.5万看过 / 9.5万观看
-        var viewerMatch = str.match(/([\d.]+)\s*([万wW亿]?)\s*(?:人看过|看过|观看)/);
-        if (viewerMatch) {
-          var v = parseCountNumber(viewerMatch[1] + (viewerMatch[2] || ''));
-          if (v > 0) result.viewerCount = Math.max(result.viewerCount, v);
-        }
-        // xx人在看 / xx在线
-        var onlineMatch = str.match(/([\d.]+)\s*([万wW亿]?)\s*(?:人在看|在看|在线)/);
-        if (onlineMatch) {
-          var o = parseCountNumber(onlineMatch[1] + (onlineMatch[2] || ''));
-          if (o > 0) result.onlineCount = Math.max(result.onlineCount, o);
-        }
-        // 227热度 / 227人气
-        var heatMatch = str.match(/([\d.]+)\s*([万wW亿]?)\s*(?:热度|人气)/);
-        if (heatMatch) {
-          var h = parseCountNumber(heatMatch[1] + (heatMatch[2] || ''));
-          if (h > 0) result.heat = Math.max(result.heat, h);
-        }
-      }
-
-      // 2. Scan like, share and product via semantic selectors
-      var likeSelectors = [
-        '[aria-label*="赞"]',
-        '[title*="赞"]',
-        '[class*="like"]',
-        '[class*="heart"]',
-        '[class*="zan"]'
-      ];
-      for (var l = 0; l < likeSelectors.length; l++) {
-        var lNodes = document.querySelectorAll(likeSelectors[l]);
-        for (var lm = 0; lm < lNodes.length; lm++) {
-          var lt = (lNodes[lm].textContent || '').trim();
-          if (lt) {
-            var ln = parseCountNumber(lt);
-            if (ln > 0) result.likeCount = Math.max(result.likeCount, ln);
-          }
-        }
-      }
-
-      var shareSelectors = [
-        '[aria-label*="分享"]',
-        '[title*="分享"]',
-        '[class*="share"]',
-        '[class*="forward"]'
-      ];
-      for (var sh = 0; sh < shareSelectors.length; sh++) {
-        var shNodes = document.querySelectorAll(shareSelectors[sh]);
-        for (var shm = 0; shm < shNodes.length; shm++) {
-          var sht = (shNodes[shm].textContent || '').trim();
-          if (sht) {
-            var shn = parseCountNumber(sht);
-            if (shn > 0) result.shareCount = Math.max(result.shareCount, shn);
-          }
-        }
-      }
-
-      var prodSelectors = [
-        '[aria-label*="商品"]',
-        '[aria-label*="橱窗"]',
-        '[aria-label*="带货"]',
-        '[title*="商品"]',
-        '[title*="橱窗"]',
-        '[class*="goods"]',
-        '[class*="product"]',
-        '[class*="shop"]'
-      ];
-      for (var pr = 0; pr < prodSelectors.length; pr++) {
-        var prNodes = document.querySelectorAll(prodSelectors[pr]);
-        for (var prm = 0; prm < prNodes.length; prm++) {
-          var prt = (prNodes[prm].textContent || '').trim();
-          if (prt) {
-            var prn = parseCountNumber(prt);
-            if (prn > 0) result.productCount = Math.max(result.productCount, prn);
-          }
-        }
-      }
-
-      // 3. Positional fallback for bottom toolbar buttons (left: product, middle: share, right: like)
-      var winH = (typeof window !== 'undefined' && window.innerHeight) || 800;
-      var winW = (typeof window !== 'undefined' && window.innerWidth) || 1200;
-      var bottomCandidates = [];
-
-      var candidateEls = document.querySelectorAll('button, div, span, a, p');
-      for (var cIdx = 0; cIdx < candidateEls.length; cIdx++) {
-        var cEl = candidateEls[cIdx];
-        if (cEl.children && cEl.children.length > 2) continue;
-        var rawTxt = (cEl.textContent || '').trim();
-        if (!rawTxt) continue;
-        var numMatch = rawTxt.match(/^([\d.]+)\s*([万wW亿]?)\+?$/);
-        if (!numMatch) continue;
-
-        var bRect = cEl.getBoundingClientRect ? cEl.getBoundingClientRect() : null;
-        if (!bRect) continue;
-        if (bRect.top >= winH - 160 && bRect.left >= winW * 0.35 && bRect.width > 0 && bRect.height > 0) {
-          var isDup = false;
-          for (var d = 0; d < bottomCandidates.length; d++) {
-            if (Math.abs(bottomCandidates[d].left - bRect.left) < 15) {
-              isDup = true;
+        // Skip parent containers if any child also contains these keywords
+        var hasMatchingChild = false;
+        if (el.children && el.children.length > 0) {
+          for (var c = 0; c < el.children.length; c++) {
+            var cTxt = el.children[c].textContent || '';
+            if (/看过|在看|在线|热度|人气/.test(cTxt)) {
+              hasMatchingChild = true;
               break;
             }
           }
-          if (!isDup) {
-            bottomCandidates.push({
-              text: rawTxt,
-              num: parseCountNumber(rawTxt),
-              left: bRect.left,
-              top: bRect.top
-            });
+        }
+        if (hasMatchingChild) continue;
+
+        // Extract viewer count: e.g. "3746人看过", "9.5万人看过", "3746看过", "3746 观看"
+        var viewerMatch = txt.match(/(?:^|[^\d.])([\d.]+)\s*([万wW亿]?)\s*(?:人看过|看过|观看)/);
+        if (viewerMatch) {
+          var v = parseCountNumber(viewerMatch[1] + (viewerMatch[2] || ''));
+          if (v > 0) result.viewerCount = v;
+        }
+
+        // Extract online count: e.g. "1.2万人在看", "500人在看", "500在线"
+        var onlineMatch = txt.match(/(?:^|[^\d.])([\d.]+)\s*([万wW亿]?)\s*(?:人在看|在看|在线)/);
+        if (onlineMatch) {
+          var o = parseCountNumber(onlineMatch[1] + (onlineMatch[2] || ''));
+          if (o > 0) result.onlineCount = o;
+        }
+
+        // Extract heat: e.g. "902热度", "227热度", "902人气"
+        var heatMatch = txt.match(/(?:^|[^\d.])([\d.]+)\s*([万wW亿]?)\s*(?:热度|人气)/);
+        if (heatMatch) {
+          var h = parseCountNumber(heatMatch[1] + (heatMatch[2] || ''));
+          if (h > 0) result.heat = h;
+        }
+      }
+
+      // 2. Scan bottom toolbar action items
+      var winH = (typeof window !== 'undefined' && window.innerHeight) || 800;
+      var winW = (typeof window !== 'undefined' && window.innerWidth) || 1200;
+
+      // Pass A: Semantic match via aria-label, title, or class on buttons/items
+      var actionButtons = document.querySelectorAll(
+        'button, [role="button"], [class*="action"], [class*="btn"], [class*="item"], [class*="toolbar"] > *, [class*="footer"] > *'
+      );
+      for (var b = 0; b < actionButtons.length; b++) {
+        var btn = actionButtons[b];
+        var aria = (btn.getAttribute('aria-label') || btn.getAttribute('title') || '') + ' ' + (btn.className || '');
+        var btnText = (btn.textContent || '').trim();
+
+        // Share button: aria-label contains 分享 / share / 转发
+        if (/分享|share|转发/i.test(aria) || /分享/i.test(btnText)) {
+          var shMatch = btnText.match(/([\d.]+)\s*([万wW亿]?)/);
+          if (shMatch) {
+            var shNum = parseCountNumber(shMatch[1] + (shMatch[2] || ''));
+            if (shNum > 0) result.shareCount = shNum;
+          }
+        }
+
+        // Like button: aria-label contains 赞 / like / 喝彩
+        if (/点赞|赞|like|喝彩/i.test(aria) || /点赞|喝彩/i.test(btnText)) {
+          var lkMatch = btnText.match(/([\d.]+)\s*([万wW亿]?)/);
+          if (lkMatch) {
+            var lkNum = parseCountNumber(lkMatch[1] + (lkMatch[2] || ''));
+            if (lkNum > 0 && lkNum > result.likeCount) result.likeCount = lkNum;
+          }
+        }
+
+        // Product / Shop button: aria-label contains 商品 / 橱窗 / 带货
+        if (/商品|橱窗|带货|购物车|shop|goods|product/i.test(aria) || /商品|橱窗/i.test(btnText)) {
+          var prMatch = btnText.match(/([\d.]+)\s*([万wW亿]?)/);
+          if (prMatch) {
+            var prNum = parseCountNumber(prMatch[1] + (prMatch[2] || ''));
+            if (prNum > 0) result.productCount = prNum;
           }
         }
       }
 
-      if (bottomCandidates.length > 0) {
-        bottomCandidates.sort(function (a, b) { return a.left - b.left; });
-        if (bottomCandidates.length >= 3) {
-          if (!result.productCount) result.productCount = bottomCandidates[bottomCandidates.length - 3].num;
-          if (!result.shareCount) result.shareCount = bottomCandidates[bottomCandidates.length - 2].num;
-          if (!result.likeCount) result.likeCount = bottomCandidates[bottomCandidates.length - 1].num;
-        } else if (bottomCandidates.length === 2) {
-          if (!result.shareCount) result.shareCount = bottomCandidates[0].num;
-          if (!result.likeCount) result.likeCount = bottomCandidates[1].num;
-        } else if (bottomCandidates.length === 1) {
-          if (!result.likeCount) result.likeCount = bottomCandidates[0].num;
+      // Pass B: Positional toolbar inspection (strictly in bottom-right toolbar area)
+      // Used when classes/aria are minified or absent
+      var toolbarItems = [];
+      for (var i = 0; i < actionButtons.length; i++) {
+        var ab = actionButtons[i];
+        if (ab.children && ab.children.length > 3) continue; // skip wide parent containers
+        var rect = ab.getBoundingClientRect ? ab.getBoundingClientRect() : null;
+        if (!rect) continue;
+        // Must be in bottom-right corner (bottom 120px, right 45% of screen):
+        if (rect.top >= winH - 120 && rect.left >= winW * 0.55 && rect.width > 0 && rect.width < 120 && rect.height > 0 && rect.height < 120) {
+          var itemTxt = (ab.textContent || '').trim();
+          var numM = itemTxt.match(/(?:^|[^\d.])([\d.]+)\s*([万wW亿]?)\+?$/);
+          if (numM) {
+            var val = parseCountNumber(numM[1] + (numM[2] || ''));
+            if (val > 0) {
+              var dup = false;
+              for (var t = 0; t < toolbarItems.length; t++) {
+                if (Math.abs(toolbarItems[t].left - rect.left) < 18) {
+                  dup = true;
+                  break;
+                }
+              }
+              if (!dup) {
+                toolbarItems.push({
+                  num: val,
+                  left: rect.left,
+                  el: ab
+                });
+              }
+            }
+          }
+        }
+      }
+
+      if (toolbarItems.length > 0) {
+        toolbarItems.sort(function (x, y) { return x.left - y.left; });
+
+        // The rightmost button in WeChat Channels Live is ALWAYS the primary like button!
+        var rightmost = toolbarItems[toolbarItems.length - 1];
+        if (rightmost.num > result.likeCount) {
+          result.likeCount = rightmost.num;
+        }
+
+        // Share button: in WeChat Channels Live, share is the left button among interaction icons:
+        // In user screenshot: [518 (share), 17 (reaction), 53000 (like)]
+        // or [349 (product), 489 (share), 23000 (like)]
+        if (!result.shareCount) {
+          if (toolbarItems.length === 3) {
+            result.shareCount = toolbarItems[0].num;
+          } else if (toolbarItems.length === 2) {
+            result.shareCount = toolbarItems[0].num;
+          }
         }
       }
     } catch (e) {}
@@ -801,6 +771,9 @@
       request.liveId, request.live_id, request.roomId, request.room_id, request.objectId, request.id
     );
     if (foundId) {
+      if (state.liveId && state.liveId !== foundId && state.liveId.indexOf('live_') !== 0) {
+        resetForNextLive();
+      }
       state.liveId = foundId;
     }
 
@@ -1018,12 +991,12 @@
 
     // Dynamically update stats from DOM whenever available
     var domStats = domLiveStats();
-    if (domStats.viewerCount > 0 && domStats.viewerCount > state.viewerCount) {
+    if (domStats.viewerCount > 0) {
       state.viewerCount = domStats.viewerCount;
     }
     if (domStats.onlineCount > 0) {
       state.onlineCount = domStats.onlineCount;
-    } else if (state.viewerCount > 0 && (state.onlineCount === 0 || state.onlineCount <= state.viewerCount)) {
+    } else if (state.viewerCount > 0) {
       state.onlineCount = state.viewerCount;
     }
     if (domStats.likeCount > 0 && domStats.likeCount > state.likeCount) {
@@ -1038,6 +1011,10 @@
     }
     if (domStats.productCount > 0) {
       state.productCount = domStats.productCount;
+    } else if (Array.isArray(state.goodsList) && state.goodsList.length > 0) {
+      state.productCount = state.goodsList.length;
+    } else {
+      state.productCount = 0;
     }
 
     var payload = {
