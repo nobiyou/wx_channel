@@ -15,6 +15,7 @@ param(
     [string]$ObjectId = "",
     [string]$NonceId = "",
     [string]$Url = "",
+    [switch]$Latest,
     [string]$Title = "",
     [string]$Author = "",
     [int]$Port = 2026,
@@ -31,10 +32,11 @@ $ErrorActionPreference = 'Stop'
 
 $baseUrl = "http://127.0.0.1:$Port"
 
-if (-not $ObjectId -and -not $Url) {
-    Write-Host "[-] 错误: 请至少提供 -ObjectId 或 -Url 其中之一。" -ForegroundColor Red
+if (-not $ObjectId -and -not $Url -and -not $Latest) {
+    Write-Host "[-] 错误: 请至少提供 -ObjectId、-Url 或 -Latest 其中之一。" -ForegroundColor Red
     Write-Host "    例如: .\scripts\crawl-comments.ps1 -ObjectId `"export_xxx`" -NonceId `"xxx`""
     Write-Host "    例如: .\scripts\crawl-comments.ps1 -Url `"https://weixin.qq.com/sph/xxx`""
+    Write-Host "    例如: .\scripts\crawl-comments.ps1 -Latest (自动采集微信最近打开的视频)" -ForegroundColor Yellow
     exit 1
 }
 
@@ -44,9 +46,12 @@ Write-Host "====================================================================
 
 # 1. 检查本地服务状态
 try {
-    $status = Invoke-RestMethod -Uri "$baseUrl/api/channels/status" -Method Get -TimeoutSec 5
-    $readyClients = @($status.clients | Where-Object { $_.api_ready -eq $true })
-    Write-Host "[*] wx_channel 服务正常运行 | 在线客户端: $($status.clients.Count) (API 就绪: $($readyClients.Count))" -ForegroundColor Green
+    $statusResp = Invoke-RestMethod -Uri "$baseUrl/api/channels/status" -Method Get -TimeoutSec 5
+    $statusData = if ($statusResp.data) { $statusResp.data } else { $statusResp }
+    $clientList = @(if ($statusData.client_list) { $statusData.client_list } else { $statusData.clients })
+    $readyClients = @($clientList | Where-Object { $_.api_ready -eq $true })
+    $totalClients = if ($statusData.clients -is [int]) { $statusData.clients } else { $clientList.Count }
+    Write-Host "[*] wx_channel 服务正常运行 | 在线客户端: $totalClients (API 就绪: $($readyClients.Count))" -ForegroundColor Green
     if ($readyClients.Count -eq 0) {
         Write-Host "[!] 警告: 当前没有 API 就绪的微信视频号客户端，请在微信中打开视频号。" -ForegroundColor Yellow
     }
@@ -139,7 +144,56 @@ function Populate-VideoDetails($obj) {
     }
 }
 
-if ($Url) {
+function Resolve-VideoLatest {
+    try {
+        $browse = Invoke-RestMethod -Uri "$baseUrl/api/browse?page=1&pageSize=1" -Method Get -TimeoutSec 10
+        if ($browse.data -and $browse.data.items -and $browse.data.items.Count -gt 0) {
+            $first = $browse.data.items[0]
+            $script:ObjectId = [string]$first.id
+            $script:Title = [string]$first.title
+            $script:Author = [string]$first.author
+            $script:videoDetails.object_id = $script:ObjectId
+            $script:videoDetails.title = $script:Title
+            $script:videoDetails.author = $script:Author
+            if ($first.videoUrl) { $script:videoDetails.download_url = [string]$first.videoUrl }
+            if ($first.decryptKey) { $script:videoDetails.decode_key = [string]$first.decryptKey }
+            if ($first.coverUrl) { $script:videoDetails.cover_url = [string]$first.coverUrl }
+            if ($first.duration) { $script:videoDetails.duration_seconds = [int]([Math]::Round($first.duration / 1000)) }
+            if ($first.size) { $script:videoDetails.file_size = [int64]$first.size }
+            if ($first.likeCount) { $script:videoDetails.like_count = [int]$first.likeCount }
+            if ($first.commentCount) { $script:videoDetails.comment_count = [int]$first.commentCount }
+            if ($first.favCount) { $script:videoDetails.fav_count = [int]$first.favCount }
+            if ($first.forwardCount) { $script:videoDetails.forward_count = [int]$first.forwardCount }
+            Write-Host "[+] 自动捕获到微信最近打开的视频: 《$Title》 | ID: $ObjectId | 作者: $Author" -ForegroundColor Green
+
+            # 进一步通过 feed/profile 反查完整 nonce_id 及发布时间等元数据
+            try {
+                $profileUrl = "$baseUrl/api/channels/feed/profile?object_id=$([Uri]::EscapeDataString($script:ObjectId))"
+                $pResp = Invoke-RestMethod -Uri $profileUrl -Method Get -TimeoutSec 15
+                if ($pResp.code -eq 0 -and $pResp.data) {
+                    $obj = if ($pResp.data.object) { $pResp.data.object } else { $pResp.data }
+                    Populate-VideoDetails $obj
+                }
+            } catch {}
+
+            if (-not $script:NonceId) {
+                $script:NonceId = "_0_0_0_0"
+                $script:videoDetails.nonce_id = $script:NonceId
+            }
+            return $true
+        }
+    } catch {
+        Write-Host "[-] 获取微信最近浏览视频失败: $_" -ForegroundColor Yellow
+    }
+    return $false
+}
+
+if ($Latest) {
+    if (-not (Resolve-VideoLatest)) {
+        Write-Host "[-] 错误: 未能在抓包历史中找到最近浏览的视频，请先在微信中打开该视频。" -ForegroundColor Red
+        exit 1
+    }
+} elseif ($Url) {
     Write-Host "[*] 正在解析视频分享链接并联调视频号详情: $Url ..." -ForegroundColor Cyan
     $resolved = $false
     try {
@@ -183,7 +237,9 @@ if ($Url) {
     }
 
     if (-not $ObjectId) {
-        Write-Host "[-] 错误: 无法从链接解析出有效视频 ID，请手动指定 -ObjectId 和 -NonceId。" -ForegroundColor Red
+        Write-Host "[-] 提示: 微信短链 (sph/xxx) 需在微信端内打开。" -ForegroundColor Yellow
+        Write-Host "    请在微信中将该链接发送至「文件传输助手」并点击打开该视频，系统将自动拦截！" -ForegroundColor Cyan
+        Write-Host "    打开后，可直接运行: .\scripts\crawl-comments.ps1 -Latest 即可一键全量采集！" -ForegroundColor Green
         exit 1
     }
 } elseif ($ObjectId) {
@@ -343,7 +399,7 @@ Write-Host "[*] 开始递归抓取一级根评论 (视频 ID: $ObjectId) ..." -F
 while ($true) {
     $payload = @{
         object_id = $ObjectId
-        nonce_id = $NonceId
+        nonce_id = if ($NonceId) { $NonceId } else { "_0_0_0_0" }
         comment_id = ""
         next_marker = $nextMarker
     } | ConvertTo-Json
@@ -514,10 +570,14 @@ $finderPct = if ($totalComments -gt 0) { [Math]::Round(($finderAccountCount / $t
 Write-Host "  • 视频号博主受众: $finderAccountCount 条评论由已开通视频号的创作者发布 (占比 $finderPct%)"
 Write-Host "------------------------------------------------------------------------"
 Write-Host "【三、 舆情情感与受众意图倾向】"
-Write-Host "  • 正向夸赞/认可: $positiveCount 条 ($([Math]::Round(($positiveCount/$totalComments*100), 1))%)" -ForegroundColor Green
-Write-Host "  • 疑问/求助痛点: $questionCount 条 ($([Math]::Round(($questionCount/$totalComments*100), 1))%)" -ForegroundColor Cyan
-Write-Host "  • 负面质疑/吐槽: $negativeCount 条 ($([Math]::Round(($negativeCount/$totalComments*100), 1))%)" -ForegroundColor Red
-Write-Host "  • 中性日常互动 : $neutralCount 条 ($([Math]::Round(($neutralCount/$totalComments*100), 1))%)"
+$posPct = if ($totalComments -gt 0) { [Math]::Round(($positiveCount / $totalComments * 100), 1) } else { 0 }
+$qPct   = if ($totalComments -gt 0) { [Math]::Round(($questionCount / $totalComments * 100), 1) } else { 0 }
+$negPct = if ($totalComments -gt 0) { [Math]::Round(($negativeCount / $totalComments * 100), 1) } else { 0 }
+$neuPct = if ($totalComments -gt 0) { [Math]::Round(($neutralCount / $totalComments * 100), 1) } else { 0 }
+Write-Host "  • 正向夸赞/认可: $positiveCount 条 ($posPct%)" -ForegroundColor Green
+Write-Host "  • 疑问/求助痛点: $questionCount 条 ($qPct%)" -ForegroundColor Cyan
+Write-Host "  • 负面质疑/吐槽: $negativeCount 条 ($negPct%)" -ForegroundColor Red
+Write-Host "  • 中性日常互动 : $neutralCount 条 ($neuPct%)"
 Write-Host "------------------------------------------------------------------------"
 Write-Host "【四、 核心受众地域分布 (Top 10)】"
 foreach ($r in $topRegions) {
@@ -560,7 +620,8 @@ if ($Format -in @("all", "json")) {
         }
         comment_tree = $rootComments
     }
-    $treeData | ConvertTo-Json -Depth 10 | Set-Content -Path $treeJsonPath -Encoding UTF8
+    $jsonContent = $treeData | ConvertTo-Json -Depth 10
+    [System.IO.File]::WriteAllText($treeJsonPath, $jsonContent, [System.Text.Encoding]::UTF8)
     Write-Host "[+] 已导出树形结构 JSON: $treeJsonPath" -ForegroundColor Green
 }
 

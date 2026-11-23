@@ -125,12 +125,57 @@ def check_status(base_url: str):
         print(f"    请确认 wx_channel.exe 是否已在后台启动，且 API 端口为 2026")
         sys.exit(1)
 
-    clients = data.get("clients", [])
-    ready_clients = [c for c in clients if c.get("api_ready")]
-    print(f"[*] wx_channel 服务正常运行 | 在线客户端: {len(clients)} (API 就绪: {len(ready_clients)})")
+    status_data = data.get("data", {}) if isinstance(data.get("data"), dict) else data
+    client_list = status_data.get("client_list", [])
+    if not client_list and isinstance(status_data.get("clients"), list):
+        client_list = status_data.get("clients")
+    total_clients = status_data.get("clients", len(client_list)) if isinstance(status_data.get("clients"), int) else len(client_list)
+    ready_clients = [c for c in client_list if c.get("api_ready")]
+    print(f"[*] wx_channel 服务正常运行 | 在线客户端: {total_clients} (API 就绪: {len(ready_clients)})")
     if not ready_clients:
         print("[!] 警告: 当前没有 API 就绪的微信视频号客户端。")
         print("    请在微信中打开视频号，以使 RPC 注入管道激活。")
+
+
+def resolve_video_latest(base_url: str) -> dict:
+    """从本地抓包历史 (/api/browse) 自动获取最近一次在微信中打开浏览的视频"""
+    browse_url = f"{base_url}/api/browse?page=1&pageSize=1"
+    try:
+        resp = http_get(browse_url, timeout=10)
+        items = resp.get("data", {}).get("items", [])
+        if items and len(items) > 0:
+            first = items[0]
+            obj_id = str(first.get("id", ""))
+            title = str(first.get("title", ""))
+            author = str(first.get("author", ""))
+            print(f"[+] 自动捕获到微信最近打开的视频: 《{title[:30] or '未命名视频'}》 | ID: {obj_id} | 作者: {author}")
+            detail = resolve_video_by_id(base_url, obj_id, "")
+            if first.get("title") and (not detail.get("title") or detail.get("title").startswith("video_")):
+                detail["title"] = first["title"]
+            if first.get("author") and (not detail.get("author") or detail.get("author") == "author"):
+                detail["author"] = first["author"]
+            if first.get("videoUrl") and not detail.get("download_url"):
+                detail["download_url"] = first["videoUrl"]
+            if first.get("decryptKey") and not detail.get("decode_key"):
+                detail["decode_key"] = str(first["decryptKey"])
+            if first.get("coverUrl") and not detail.get("cover_url"):
+                detail["cover_url"] = first["coverUrl"]
+            if first.get("duration") and not detail.get("duration_seconds"):
+                detail["duration_seconds"] = int(round(first["duration"] / 1000))
+            if first.get("size") and not detail.get("file_size"):
+                detail["file_size"] = int(first["size"])
+            if first.get("likeCount") and not detail.get("like_count"):
+                detail["like_count"] = int(first["likeCount"])
+            if first.get("commentCount") and not detail.get("comment_count"):
+                detail["comment_count"] = int(first["commentCount"])
+            if first.get("favCount") and not detail.get("fav_count"):
+                detail["fav_count"] = int(first["favCount"])
+            if first.get("forwardCount") and not detail.get("forward_count"):
+                detail["forward_count"] = int(first["forwardCount"])
+            return detail
+    except Exception as e:
+        print(f"[!] 获取微信最近浏览视频失败: {e}")
+    raise RuntimeError("无法从抓包历史获取最近浏览的视频，请先在微信中打开该视频")
 
 
 def _extract_video_details(obj: dict, video_url: str = "") -> dict:
@@ -440,6 +485,7 @@ def crawl_comments_direct(
     """直接通过 /api/channels/feed/comment/list 分页递归抓取一级与二级评论"""
     list_url = f"{base_url}/api/channels/feed/comment/list"
     print(f"[*] 开始递归抓取评论区数据 (视频 ID: {object_id}) ...")
+    effective_nonce_id = nonce_id or "_0_0_0_0"
     
     root_comments = []
     seen_root_ids = set()
@@ -450,7 +496,7 @@ def crawl_comments_direct(
     while True:
         payload = {
             "object_id": object_id,
-            "nonce_id": nonce_id,
+            "nonce_id": effective_nonce_id,
             "comment_id": "",
             "next_marker": next_marker
         }
@@ -907,6 +953,7 @@ def main():
     parser.add_argument("-o", "--object-id", default="", help="视频 object_id (如 export_xxx 或 纯数字ID)")
     parser.add_argument("-n", "--nonce-id", default="", help="视频 object_nonce_id (抓取一级评论必填，可通过分享链接自动解析)")
     parser.add_argument("-u", "--url", default="", help="视频分享链接 (如 https://weixin.qq.com/sph/xxx，自动解析 ID 与 Nonce)")
+    parser.add_argument("-l", "--latest", action="store_true", help="自动抓取微信客户端最近一次打开浏览的视频")
     parser.add_argument("-t", "--title", default="", help="视频标题 (可选，用于文件命名)")
     parser.add_argument("-a", "--author", default="", help="视频作者昵称 (可选)")
     parser.add_argument("--api-base", default="http://127.0.0.1:2026", help="wx_channel 服务地址 (默认: http://127.0.0.1:2026)")
@@ -918,9 +965,11 @@ def main():
 
     args = parser.parse_args()
 
-    if not args.object_id and not args.url:
+    if not args.object_id and not args.url and not args.latest:
         parser.print_help()
-        print("\n[-] 错误: 请至少提供 --object-id 或 --url 其中之一！")
+        print("\n[-] 错误: 请至少提供 --object-id、--url 或 --latest 其中之一！")
+        print("    提示: 若持有短链 (https://weixin.qq.com/sph/xxx)，只需在微信中发给「文件传输助手」并点击打开，")
+        print("          然后直接运行: python scripts/crawl_comments.py --latest 即可一键自动捕获并分析！")
         sys.exit(1)
 
     print("=" * 72)
@@ -936,8 +985,25 @@ def main():
     title = args.title.strip()
     author = args.author.strip()
 
-    if args.url:
-        video_info = resolve_video_by_url(args.api_base, args.url.strip())
+    if args.latest:
+        video_info = resolve_video_latest(args.api_base)
+        if not object_id:
+            object_id = video_info["object_id"]
+        if not nonce_id:
+            nonce_id = video_info["nonce_id"]
+        if not title:
+            title = video_info["title"]
+        if not author:
+            author = video_info["author"]
+    elif args.url:
+        try:
+            video_info = resolve_video_by_url(args.api_base, args.url.strip())
+        except Exception as e:
+            print(f"[-] {e}")
+            print("[!] 提示: 微信短链 (sph/xxx) 需在微信端内打开。")
+            print("    请在微信中将该链接发送至「文件传输助手」并点击打开该视频，系统将自动捕获！")
+            print("    打开后，可直接运行: python scripts/crawl_comments.py --latest 即可一键全量采集！")
+            sys.exit(1)
         if not object_id:
             object_id = video_info["object_id"]
         if not nonce_id:
