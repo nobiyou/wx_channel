@@ -133,9 +133,50 @@ def check_status(base_url: str):
         print("    请在微信中打开视频号，以使 RPC 注入管道激活。")
 
 
+def _extract_video_details(obj: dict, video_url: str = "") -> dict:
+    """从接口返回的 object 字典中解析完整的视频号详情与作者元数据"""
+    obj_id = obj.get("id", obj.get("objectId", ""))
+    nonce_id = obj.get("objectNonceId", obj.get("nonceId", ""))
+    desc = obj.get("objectDesc", {}).get("description") if isinstance(obj.get("objectDesc"), dict) else None
+    title = desc or obj.get("description", obj.get("title", ""))
+    contact = obj.get("contact", {}) if isinstance(obj.get("contact"), dict) else {}
+    author = contact.get("nickname", obj.get("nickname", ""))
+
+    media_list = obj.get("objectDesc", {}).get("media", []) if isinstance(obj.get("objectDesc"), dict) else []
+    first_media = media_list[0] if isinstance(media_list, list) and media_list else {}
+
+    create_time = int(obj.get("createtime", 0) or 0)
+    publish_time = datetime.fromtimestamp(create_time).strftime("%Y-%m-%d %H:%M:%S") if create_time > 0 else ""
+
+    return {
+        "object_id": str(obj_id),
+        "nonce_id": str(nonce_id),
+        "title": str(title),
+        "author": str(author),
+        "author_id": str(contact.get("username", obj.get("username", ""))),
+        "author_avatar": str(contact.get("headUrl", obj.get("headUrl", ""))),
+        "author_auth": str(contact.get("authProfession", obj.get("authProfession", ""))),
+        "author_signature": str(contact.get("signature", obj.get("signature", ""))),
+        "create_time": create_time,
+        "publish_time": publish_time,
+        "like_count": int(obj.get("likeCount", 0) or 0),
+        "forward_count": int(obj.get("forwardCount", 0) or 0),
+        "fav_count": int(obj.get("favCount", 0) or 0),
+        "comment_count": int(obj.get("commentCount", 0) or 0),
+        "read_count": int(obj.get("readCount", 0) or 0),
+        "duration_seconds": int(first_media.get("videoPlayLen", 0) or 0),
+        "resolution": str(first_media.get("videoResolution", "")),
+        "cover_url": str(first_media.get("thumbUrl", "")),
+        "download_url": str(first_media.get("url", "")),
+        "decode_key": str(first_media.get("decodeKey", "")),
+        "file_size": int(first_media.get("fileSize", 0) or 0),
+        "source_url": video_url
+    }
+
+
 def resolve_video_by_url(base_url: str, video_url: str) -> dict:
-    """通过视频分享链接解析 object_id, nonce_id, 标题与作者"""
-    print(f"[*] 正在解析视频链接: {video_url} ...")
+    """通过视频分享链接解析完整视频号详情"""
+    print(f"[*] 正在解析视频链接并联调视频号详情: {video_url} ...")
     
     # 优先使用 /api/channels/feed/profile 接口
     try:
@@ -144,19 +185,10 @@ def resolve_video_by_url(base_url: str, video_url: str) -> dict:
         if resp.get("code") == 0:
             data = resp.get("data", {})
             obj = data.get("object", data)
-            obj_id = obj.get("id", obj.get("objectId", ""))
-            nonce_id = obj.get("objectNonceId", obj.get("nonceId", ""))
-            title = obj.get("description", obj.get("title", ""))
-            contact = obj.get("contact", {})
-            author = contact.get("nickname", obj.get("nickname", ""))
-            if obj_id:
-                print(f"[+] 视频解析成功: 《{title[:30] or '未命名视频'}》 | ID: {obj_id} | 作者: {author}")
-                return {
-                    "object_id": obj_id,
-                    "nonce_id": nonce_id,
-                    "title": title,
-                    "author": author
-                }
+            details = _extract_video_details(obj, video_url)
+            if details["object_id"]:
+                print(f"[+] 视频号信息解析成功: 《{details['title'][:30] or '未命名视频'}》 | ID: {details['object_id']} | 作者: {details['author']}")
+                return details
     except Exception as e:
         print(f"[-] /feed/profile 尝试解析失败: {e}，尝试 /share/resolve ...")
 
@@ -177,12 +209,43 @@ def resolve_video_by_url(base_url: str, video_url: str) -> dict:
                         "object_id": obj_id,
                         "nonce_id": "",
                         "title": title,
-                        "author": author
+                        "author": author,
+                        "download_url": item.get("url", ""),
+                        "decode_key": item.get("key", ""),
+                        "cover_url": item.get("coverUrl", ""),
+                        "resolution": item.get("resolution", ""),
+                        "duration_seconds": int(round((item.get("durationMs", 0) or 0) / 1000)),
+                        "source_url": video_url
                     }
     except Exception as e:
         print(f"[-] /share/resolve 尝试解析失败: {e}")
 
     raise RuntimeError(f"无法从链接解析出有效视频元数据: {video_url}")
+
+
+def resolve_video_by_id(base_url: str, object_id: str, nonce_id: str = "") -> dict:
+    """通过视频 ID 反查视频号详情与作者元数据"""
+    print(f"[*] 正在通过视频 ID 联调采集视频号信息: {object_id} ...")
+    try:
+        profile_url = f"{base_url}/api/channels/feed/profile?object_id={urllib.parse.quote(object_id)}"
+        if nonce_id:
+            profile_url += f"&nonce_id={urllib.parse.quote(nonce_id)}"
+        resp = http_get(profile_url, timeout=30)
+        if resp.get("code") == 0:
+            data = resp.get("data", {})
+            obj = data.get("object", data)
+            details = _extract_video_details(obj)
+            if details["object_id"]:
+                print(f"[+] 视频号信息反查成功: 《{details['title'][:30] or '未命名视频'}》 | ID: {details['object_id']} | 作者: {details['author']}")
+                return details
+    except Exception as e:
+        print(f"[-] 视频号信息反查跳过: {e}")
+    return {
+        "object_id": object_id,
+        "nonce_id": nonce_id,
+        "title": f"video_{object_id[:16]}",
+        "author": "author"
+    }
 
 
 # ---------------------------------------------------------
@@ -675,8 +738,20 @@ def format_report_text(analysis: dict) -> str:
     lines.append("           微信视频号 - 评论区舆情与受众画像分析报告")
     lines.append("=" * 72)
     lines.append(f"视频标题: {info.get('title') or '未命名'}")
-    lines.append(f"视频作者: {info.get('author') or '未知'}")
+    author_str = info.get('author') or '未知'
+    extra_auth = []
+    if info.get('author_auth'):
+        extra_auth.append(f"认证: {info['author_auth']}")
+    if info.get('author_id'):
+        extra_auth.append(f"ID: {info['author_id']}")
+    if extra_auth:
+        author_str += f" ({' | '.join(extra_auth)})"
+    lines.append(f"视频作者: {author_str}")
     lines.append(f"视频 ID : {info.get('object_id', '')}")
+    if info.get('publish_time'):
+        lines.append(f"发布时间: {info['publish_time']} | 时长: {info.get('duration_seconds', 0)}秒 | 分辨率: {info.get('resolution', '')}")
+    if info.get('like_count') or info.get('forward_count') or info.get('fav_count') or info.get('comment_count'):
+        lines.append(f"官方大盘: {info.get('like_count', 0)} 点赞 | {info.get('forward_count', 0)} 转发 | {info.get('fav_count', 0)} 收藏 | {info.get('comment_count', 0)} 评论")
     lines.append(f"分析时间: {analysis['generated_at']}")
     lines.append("-" * 72)
     lines.append("【一、 互动大盘总览】")
@@ -872,12 +947,13 @@ def main():
         if not author:
             author = video_info["author"]
     else:
-        video_info = {
-            "object_id": object_id,
-            "nonce_id": nonce_id,
-            "title": title or f"video_{object_id[:16]}",
-            "author": author or "author"
-        }
+        video_info = resolve_video_by_id(args.api_base, object_id, nonce_id)
+        if not title and video_info.get("title"):
+            title = video_info["title"]
+        if not author and video_info.get("author"):
+            author = video_info["author"]
+        if not nonce_id and video_info.get("nonce_id"):
+            nonce_id = video_info["nonce_id"]
 
     if not nonce_id and args.mode != "job":
         print("[!] 警告: 未提供 nonce_id，直接抓取一级根评论需要 nonce_id。")

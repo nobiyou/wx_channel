@@ -56,23 +56,100 @@ try {
     exit 1
 }
 
-# 2. 如果提供 URL，则自动解析元数据
+# 2. 联调获取/解析视频号信息 (支持 -Url 自动解析，或 -ObjectId 反查)
+$videoDetails = [ordered]@{
+    object_id        = $ObjectId
+    nonce_id         = $NonceId
+    title            = $Title
+    author           = $Author
+    author_id        = ""
+    author_avatar    = ""
+    author_auth      = ""
+    author_signature = ""
+    create_time      = 0
+    publish_time     = ""
+    like_count       = 0
+    forward_count    = 0
+    fav_count        = 0
+    comment_count    = 0
+    read_count       = 0
+    duration_seconds = 0
+    resolution       = ""
+    cover_url        = ""
+    download_url     = ""
+    decode_key       = ""
+    file_size        = 0
+}
+
+function Populate-VideoDetails($obj) {
+    if (-not $obj) { return }
+    if ($obj.id -or $obj.objectId) {
+        $script:ObjectId = if ($obj.id) { [string]$obj.id } else { [string]$obj.objectId }
+        $script:videoDetails.object_id = $script:ObjectId
+    }
+    if ($obj.objectNonceId -or $obj.nonceId) {
+        $script:NonceId = if ($obj.objectNonceId) { [string]$obj.objectNonceId } else { [string]$obj.nonceId }
+        $script:videoDetails.nonce_id = $script:NonceId
+    }
+    $desc = if ($obj.objectDesc -and $obj.objectDesc.description) { $obj.objectDesc.description } elseif ($obj.description) { $obj.description } else { $obj.title }
+    if ($desc) {
+        $script:Title = [string]$desc
+        $script:videoDetails.title = $script:Title
+    }
+    $contact = if ($obj.contact) { $obj.contact } else { $null }
+    $nick = if ($contact -and $contact.nickname) { $contact.nickname } elseif ($obj.nickname) { $obj.nickname } else { "" }
+    if ($nick) {
+        $script:Author = [string]$nick
+        $script:videoDetails.author = $script:Author
+    }
+    if ($contact) {
+        if ($contact.username) { $script:videoDetails.author_id = [string]$contact.username }
+        if ($contact.headUrl) { $script:videoDetails.author_avatar = [string]$contact.headUrl }
+        if ($contact.authProfession) { $script:videoDetails.author_auth = [string]$contact.authProfession }
+        if ($contact.signature) { $script:videoDetails.author_signature = [string]$contact.signature }
+    } elseif ($obj.username) {
+        $script:videoDetails.author_id = [string]$obj.username
+    }
+    if ($obj.createtime) {
+        $script:videoDetails.create_time = [int64]$obj.createtime
+        $script:videoDetails.publish_time = Format-UnixTime $script:videoDetails.create_time
+    }
+    if ($obj.likeCount) { $script:videoDetails.like_count = [int]$obj.likeCount }
+    if ($obj.forwardCount) { $script:videoDetails.forward_count = [int]$obj.forwardCount }
+    if ($obj.favCount) { $script:videoDetails.fav_count = [int]$obj.favCount }
+    if ($obj.commentCount) { $script:videoDetails.comment_count = [int]$obj.commentCount }
+    if ($obj.readCount) { $script:videoDetails.read_count = [int]$obj.readCount }
+
+    # 多媒体信息
+    $media = $null
+    if ($obj.objectDesc -and $obj.objectDesc.media) {
+        if ($obj.objectDesc.media -is [System.Array] -and $obj.objectDesc.media.Count -gt 0) {
+            $media = $obj.objectDesc.media[0]
+        } elseif ($obj.objectDesc.media) {
+            $media = $obj.objectDesc.media
+        }
+    }
+    if ($media) {
+        if ($media.videoPlayLen) { $script:videoDetails.duration_seconds = [int]$media.videoPlayLen }
+        if ($media.videoResolution) { $script:videoDetails.resolution = [string]$media.videoResolution }
+        if ($media.thumbUrl) { $script:videoDetails.cover_url = [string]$media.thumbUrl }
+        if ($media.url) { $script:videoDetails.download_url = [string]$media.url }
+        if ($media.decodeKey) { $script:videoDetails.decode_key = [string]$media.decodeKey }
+        if ($media.fileSize) { $script:videoDetails.file_size = [int64]$media.fileSize }
+    }
+}
+
 if ($Url) {
-    Write-Host "[*] 正在解析视频分享链接: $Url ..." -ForegroundColor Cyan
+    Write-Host "[*] 正在解析视频分享链接并联调视频号详情: $Url ..." -ForegroundColor Cyan
     $resolved = $false
     try {
         $profileUrl = "$baseUrl/api/channels/feed/profile?url=$([Uri]::EscapeDataString($Url))"
         $pResp = Invoke-RestMethod -Uri $profileUrl -Method Get -TimeoutSec 30
         if ($pResp.code -eq 0 -and $pResp.data) {
             $obj = if ($pResp.data.object) { $pResp.data.object } else { $pResp.data }
-            if ($obj.id -or $obj.objectId) {
-                $ObjectId = if ($obj.id) { $obj.id } else { $obj.objectId }
-                if (-not $NonceId) { $NonceId = if ($obj.objectNonceId) { $obj.objectNonceId } else { $obj.nonceId } }
-                if (-not $Title) { $Title = if ($obj.description) { $obj.description } else { $obj.title } }
-                if (-not $Author) {
-                    $Author = if ($obj.contact -and $obj.contact.nickname) { $obj.contact.nickname } else { $obj.nickname }
-                }
-                Write-Host "[+] 视频解析成功: 《$Title》 | ID: $ObjectId | 作者: $Author" -ForegroundColor Green
+            Populate-VideoDetails $obj
+            if ($ObjectId) {
+                Write-Host "[+] 视频号信息解析成功: 《$Title》 | ID: $ObjectId | 作者: $Author" -ForegroundColor Green
                 $resolved = $true
             }
         }
@@ -89,7 +166,15 @@ if ($Url) {
                 $ObjectId = $first.id
                 if (-not $Title) { $Title = $first.title }
                 if (-not $Author) { $Author = $first.authorName }
-                Write-Host "[+] 视频批量解析成功: 《$Title》 | ID: $ObjectId | 作者: $Author" -ForegroundColor Green
+                $videoDetails.object_id = $ObjectId
+                $videoDetails.title = $Title
+                $videoDetails.author = $Author
+                if ($first.url) { $videoDetails.download_url = [string]$first.url }
+                if ($first.key) { $videoDetails.decode_key = [string]$first.key }
+                if ($first.coverUrl) { $videoDetails.cover_url = [string]$first.coverUrl }
+                if ($first.resolution) { $videoDetails.resolution = [string]$first.resolution }
+                if ($first.durationMs) { $videoDetails.duration_seconds = [int]([Math]::Round($first.durationMs / 1000)) }
+                Write-Host "[+] 视频号分享批量解析成功: 《$Title》 | ID: $ObjectId | 作者: $Author" -ForegroundColor Green
                 $resolved = $true
             }
         } catch {
@@ -101,10 +186,27 @@ if ($Url) {
         Write-Host "[-] 错误: 无法从链接解析出有效视频 ID，请手动指定 -ObjectId 和 -NonceId。" -ForegroundColor Red
         exit 1
     }
+} elseif ($ObjectId) {
+    # 仅提供 ObjectId 时，主动联调 /api/channels/feed/profile 反查完整视频号信息
+    Write-Host "[*] 正在通过视频 ID 联调采集视频号信息: $ObjectId ..." -ForegroundColor Cyan
+    try {
+        $profileUrl = "$baseUrl/api/channels/feed/profile?object_id=$([Uri]::EscapeDataString($ObjectId))"
+        if ($NonceId) { $profileUrl += "&nonce_id=$([Uri]::EscapeDataString($NonceId))" }
+        $pResp = Invoke-RestMethod -Uri $profileUrl -Method Get -TimeoutSec 30
+        if ($pResp.code -eq 0 -and $pResp.data) {
+            $obj = if ($pResp.data.object) { $pResp.data.object } else { $pResp.data }
+            Populate-VideoDetails $obj
+            Write-Host "[+] 视频号信息反查成功: 《$Title》 | ID: $ObjectId | 作者: $Author" -ForegroundColor Green
+        }
+    } catch {
+        Write-Host "[-] 视频号信息反查跳过 (将仅使用传入的基础 ID 参数): $_" -ForegroundColor Yellow
+    }
 }
 
 if (-not $Title) { $Title = "video_" + $ObjectId.Substring(0, [Math]::Min(16, $ObjectId.Length)) }
 if (-not $Author) { $Author = "author" }
+$videoDetails.title = $Title
+$videoDetails.author = $Author
 
 # 3. 辅助分析与清洗函数
 function Clean-Text([string]$text) {
@@ -385,9 +487,20 @@ Write-Host ""
 Write-Host "========================================================================" -ForegroundColor Yellow
 Write-Host "           微信视频号 - 评论区舆情与受众画像分析报告" -ForegroundColor Yellow
 Write-Host "========================================================================" -ForegroundColor Yellow
-Write-Host "视频标题: $Title"
-Write-Host "视频作者: $Author"
-Write-Host "视频 ID : $ObjectId"
+Write-Host "【视频号基础信息】"
+Write-Host "  • 视频标题: 《$Title》"
+$authorExtra = @()
+if ($videoDetails.author_auth) { $authorExtra += "认证: $($videoDetails.author_auth)" }
+if ($videoDetails.author_id) { $authorExtra += "ID: $($videoDetails.author_id)" }
+$authorExtraStr = if ($authorExtra.Count -gt 0) { " (" + ($authorExtra -join " | ") + ")" } else { "" }
+Write-Host "  • 视频作者: $Author$authorExtraStr"
+Write-Host "  • 视频 ID : $ObjectId"
+if ($videoDetails.publish_time) {
+    Write-Host "  • 视频发布: $($videoDetails.publish_time) | 时长: $($videoDetails.duration_seconds)秒 | 分辨率: $($videoDetails.resolution)"
+}
+if ($videoDetails.like_count -gt 0 -or $videoDetails.forward_count -gt 0 -or $videoDetails.fav_count -gt 0 -or $videoDetails.comment_count -gt 0) {
+    Write-Host "  • 官方大盘: $($videoDetails.like_count) 点赞 | $($videoDetails.forward_count) 转发 | $($videoDetails.fav_count) 收藏 | $($videoDetails.comment_count) 评论"
+}
 Write-Host "------------------------------------------------------------------------"
 Write-Host "【一、 互动大盘总览】"
 Write-Host "  • 评论总数: $totalComments 条 (一级根评: $rootCount 条 | 二级回复: $replyCount 条)"
@@ -434,12 +547,7 @@ $prefix = "${cleanTitle}_${cleanId}"
 if ($Format -in @("all", "json")) {
     $treeJsonPath = Join-Path $OutputDir "${prefix}_comments_tree.json"
     $treeData = @{
-        video_info = @{
-            object_id = $ObjectId
-            nonce_id = $NonceId
-            title = $Title
-            author = $Author
-        }
+        video_info = $videoDetails
         summary = @{
             total_comments = $totalComments
             root_count = $rootCount
