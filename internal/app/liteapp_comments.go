@@ -78,6 +78,9 @@ func liteAppCall(ctx context.Context, bridge *liteapp.Bridge, key string, body i
 		if err != nil {
 			return nil, err
 		}
+		if request.ObjectID == "" {
+			return nil, websocket.ErrNoReadyClient
+		}
 		raw, err := bridge.FeedProfile(ctx, request, timeout)
 		return json.RawMessage(raw), err
 	default:
