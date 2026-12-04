@@ -61,6 +61,11 @@ cloud_enabled: false
 radar_enabled: false
 mcp_enabled: true
 auto_open_channels: false
+# 空值/off=保持现状；web=备份后启用网页兼容；status/restore=检查/恢复后退出
+# 首次切换需先完全退出微信，并以管理员权限运行助手
+finder_mode: ""
+# 留空自动查找；也可指定 engineConfig.json 的完整路径
+finder_config: ""
 save_page_snapshot: false
 save_page_js: false
 allowed_origins:

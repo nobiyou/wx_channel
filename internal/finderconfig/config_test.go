@@ -136,6 +136,21 @@ func TestAlreadyFalseAndRestoreWithoutBackup(t *testing.T) {
 	}
 }
 
+func TestAlreadyAppliedModeDoesNotRequireClosingRunningWeChat(t *testing.T) {
+	path := fixture(t, t.TempDir(), `{"featureSwitch":{"handleFinder":false}}`)
+	results, err := Apply([]string{path}, Web, func() error {
+		t.Fatal("read-only verification should not require closing WeChat")
+		return errors.New("running")
+	})
+	if err != nil || len(results) != 1 || results[0].Changed {
+		t.Fatalf("repeat startup: %+v %v", results, err)
+	}
+	files, _ := os.ReadDir(filepath.Dir(path))
+	if len(files) != 1 {
+		t.Fatal("repeat startup created files", files)
+	}
+}
+
 func TestRestoreSkipsUntouchedConfigsAndKeepsTheirCurrentValue(t *testing.T) {
 	dir := t.TempDir()
 	changed := fixture(t, filepath.Join(dir, "a"), `{"featureSwitch":{"handleFinder":true}}`)

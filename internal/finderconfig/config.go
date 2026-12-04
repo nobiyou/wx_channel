@@ -86,9 +86,6 @@ func Apply(paths []string, mode Mode, ensureStopped func() error) ([]Result, err
 		if ensureStopped == nil {
 			return nil, errors.New("缺少微信进程检查，拒绝修改配置")
 		}
-		if err := ensureStopped(); err != nil {
-			return nil, err
-		}
 	}
 	type plan struct {
 		result        Result

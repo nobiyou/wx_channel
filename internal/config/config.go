@@ -70,7 +70,8 @@ type Config struct {
 	MachineID    string `mapstructure:"machine_id"`    // 机器学习 ID (用于在云端唯一标识此实例)
 
 	// 页面生命周期配置
-	AutoOpenChannels bool `mapstructure:"auto_open_channels"` // 是否自动打开并检查视频号页面
+	AutoOpenChannels    bool `mapstructure:"auto_open_channels"` // 是否自动打开并检查视频号页面
+	FinderStartupConfig `mapstructure:",squash"`
 
 	// 第二阶段优化配置
 	LoadBalancerStrategy string `mapstructure:"load_balancer_strategy"` // 负载均衡策略: roundrobin, leastconn, weighted, random
@@ -191,6 +192,7 @@ func loadConfig() *Config {
 }
 
 func setDefaults() {
+	setFinderDefaults(viper.GetViper())
 	viper.SetDefault("port", 2025)
 	viper.SetDefault("default_port", 2025)
 	viper.SetDefault("version", version.Current)
@@ -295,6 +297,10 @@ cloud_secret: ""
 
 # === 页面生命周期 ===
 auto_open_channels: %t # 是否自动打开并检查视频号页面
+
+# === 视频号兼容模式（可选）===
+finder_mode: ""              # 空值/off=保持现状；web=备份后关闭 LiteApp 接管；status/restore=检查/恢复后退出
+finder_config: ""            # 留空自动查找；也可指定 engineConfig.json 的完整路径
 
 # === 设备标识 ===
 # 自动生成，用于在云端唯一标识此设备，请勿手动修改

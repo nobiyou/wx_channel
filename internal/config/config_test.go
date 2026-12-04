@@ -45,6 +45,8 @@ func TestLoad_Defaults(t *testing.T) {
 	assert.Equal(t, 500*time.Millisecond, cfg.SaveDelay)
 	assert.False(t, cfg.RadarEnabled)
 	assert.True(t, cfg.AutoOpenChannels)
+	assert.Equal(t, "", cfg.FinderMode)
+	assert.Equal(t, "", cfg.FinderConfig)
 	assert.Equal(t, []string{
 		"http://127.0.0.1:2025",
 		"http://localhost:2025",
@@ -67,6 +69,8 @@ func TestLoad_GeneratedConfigFileIncludesRadarEnabled(t *testing.T) {
 	assert.Contains(t, string(content), "download_filename_template: \"\"")
 	assert.Contains(t, string(content), "radar_enabled: false")
 	assert.Contains(t, string(content), "auto_open_channels: true")
+	assert.Contains(t, string(content), "finder_mode: \"\"")
+	assert.Contains(t, string(content), "finder_config: \"\"")
 	assert.Contains(t, string(content), "cloud_hub_url: "+DefaultCloudHubURL)
 	assert.NotContains(t, string(content), "bind_token:")
 	assert.NotContains(t, string(content), "hub_sync:")
