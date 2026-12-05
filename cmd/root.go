@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"fmt"
 	"os"
 	"wx_channel/internal/app"
 	"wx_channel/internal/config"
@@ -40,9 +39,8 @@ func Execute() {
 	// 允许在 Windows 上直接双击运行（禁用 Mousetrap 检测）
 	cobra.MousetrapHelpText = ""
 
-	if err := rootCmd.Execute(); err != nil {
-		fmt.Println(err)
-		os.Exit(1)
+	if code := finishCommand(rootCmd.Execute(), os.Stdin, os.Stdout, standaloneConsole()); code != 0 {
+		os.Exit(code)
 	}
 }
 
