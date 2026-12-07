@@ -1,11 +1,13 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
 	"os"
 
 	"wx_channel/internal/config"
 	"wx_channel/internal/finderconfig"
+	"wx_channel/internal/utils"
 
 	"github.com/spf13/cobra"
 )
@@ -67,7 +69,24 @@ func registerFinderFlags(command *cobra.Command, ensureStopped func() error) {
 				}
 				return nil
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), "网页回退配置已核对，正在启动助手；需要时请重启微信并重新打开视频号。旧网页代理需管理员权限；微信资源更新后可能需要重新设置。")
+			fmt.Fprintln(cmd.OutOrStdout(), "网页回退配置已核对，正在启动助手；需要时请重启微信并重新打开视频号。旧网页代理需管理员权限；运行期间每2分钟复查资源配置，需要修改时请完全退出微信，后续检查会自动备份并处理。")
+			ctx, cancel := context.WithCancel(cmd.Context())
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				finderconfig.Watch(ctx, os.Getenv("APPDATA"), activePath, ensureStopped, func(results []finderconfig.Result, err error) {
+					for _, result := range results {
+						utils.Info("[微信视频号配置] 已自动更新网页兼容开关: %s | 原始备份: %s", result.Path, result.Backup)
+					}
+					if err != nil {
+						utils.Warn("[微信视频号配置] 自动检查未完成，将在后续检查重试: %v", err)
+					}
+				})
+			}()
+			defer func() {
+				cancel()
+				<-done
+			}()
 		}
 		if runE != nil {
 			return runE(cmd, args)

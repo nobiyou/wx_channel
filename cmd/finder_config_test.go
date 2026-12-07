@@ -182,3 +182,22 @@ func TestFinderFlagsHelpRemainsReadOnly(t *testing.T) {
 		t.Fatal("missing flag help or unexpected startup", err, output)
 	}
 }
+
+func TestFinderWebWatcherAllowsCommandErrorToReturnPromptly(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("WX_CHANNEL_FINDER_MODE", "")
+	t.Setenv("WX_CHANNEL_FINDER_CONFIG", "")
+	path := finderFixture(t)
+	appErr := errors.New("test app stopped")
+	command := &cobra.Command{Use: "test", SilenceUsage: true, SilenceErrors: true, RunE: func(*cobra.Command, []string) error {
+		return appErr
+	}}
+	output := new(bytes.Buffer)
+	command.SetOut(output)
+	command.SetErr(output)
+	registerFinderFlags(command, func() error { return nil })
+	command.SetArgs([]string{"--finder-mode", "web", "--finder-config", path})
+	if err := command.Execute(); !errors.Is(err, appErr) || !strings.Contains(output.String(), "每2分钟复查") {
+		t.Fatal("web watcher changed app errors or did not announce monitoring", err, output)
+	}
+}
