@@ -721,3 +721,158 @@ test('watching third-party live stream extracts 1871 viewers, 66 heat, 4 shares,
   assert.equal(payload.shareCount, 4, 'shareCount should be 4');
   assert.equal(payload.likeCount, 2211, 'likeCount should be 2211');
 });
+
+test('network API messages prevent duplicate DOM messages', async () => {
+  const { sandbox, requests } = loadLive();
+
+  sandbox.document.mockQueryAll = (selector) => {
+    if (selector.includes('chat') || selector.includes('div, p')) {
+      return [
+        {
+          textContent: '笑而不语.: 不露脸 不是本人玩的',
+          children: [],
+          getBoundingClientRect: () => ({ top: 500, left: 100, width: 220, height: 24 })
+        },
+        {
+          textContent: 'A** 来了',
+          children: [],
+          getBoundingClientRect: () => ({ top: 530, left: 100, width: 120, height: 24 })
+        }
+      ];
+    }
+    return [];
+  };
+
+  // 1. 模拟网络接口推送弹幕
+  sandbox.__wx_channels_capture_live_data__('getLiveMsg', {
+    msgList: [
+      { clientMsgId: 'net-msg-1', type: 'danmaku', nickname: '笑而不语.', content: '不露脸 不是本人玩的' }
+    ]
+  }, { liveId: 'live-dedup-test' });
+
+  const syncRequests = requests.filter(r => r.url.endsWith('/live_interaction'));
+  assert.ok(syncRequests.length >= 1);
+  const payload = JSON.parse(syncRequests[syncRequests.length - 1].options.body);
+
+  // 应该仅有来自网络接口的单条消息，DOM 抓取的重复项被阻止
+  assert.equal(payload.messages.length, 1);
+  assert.equal(payload.messages[0].nickname, '笑而不语.');
+  assert.equal(payload.messages[0].content, '不露脸 不是本人玩的');
+});
+
+test('domLiveStats correctly parses shopping bag (38), recommend thumbs-up (4), and like heart (4769) with floating particles', async () => {
+  const { sandbox, requests } = loadLive();
+
+  // 模拟直播间：父母力成长课堂 4663人看过
+  // 底部工具栏3个按钮：
+  // 1. 橱窗/带货商品 (38)
+  // 2. 点赞推荐 (4)
+  // 3. 喝彩点赞 (4769) - 包含SVG、文字span与粒子canvas动画容器
+  const shopBtn = {
+    className: 'shop-btn-wrap',
+    textContent: '38',
+    children: [
+      { tagName: 'svg', className: 'shop-icon', textContent: '', children: [] },
+      { tagName: 'span', className: 'count', textContent: '38', children: [] }
+    ],
+    getBoundingClientRect: () => ({ top: 760, left: 880, width: 40, height: 40 })
+  };
+
+  const recommendBtn = {
+    className: 'recommend-btn-wrap',
+    textContent: '4',
+    children: [
+      { tagName: 'svg', className: 'thumb-icon', textContent: '', children: [] },
+      { tagName: 'span', className: 'count', textContent: '4', children: [] }
+    ],
+    getBoundingClientRect: () => ({ top: 760, left: 930, width: 40, height: 40 })
+  };
+
+  const likeHeartBtn = {
+    className: 'like-heart-wrap',
+    textContent: '4769',
+    children: [
+      { tagName: 'svg', className: 'heart-icon', textContent: '', children: [] },
+      { tagName: 'span', className: 'count', textContent: '4769', children: [] },
+      {
+        tagName: 'div',
+        className: 'particle-container',
+        textContent: '',
+        children: [
+          { tagName: 'canvas', textContent: '', children: [] }
+        ]
+      }
+    ],
+    getBoundingClientRect: () => ({ top: 760, left: 980, width: 45, height: 40 })
+  };
+
+  sandbox.document.mockQueryAll = (selector) => {
+    if (selector.includes('span, div, p')) {
+      return [{
+        textContent: '4663人看过',
+        children: []
+      }];
+    }
+    if (selector.includes('button, [role="button"]')) {
+      return [
+        shopBtn,
+        recommendBtn,
+        likeHeartBtn,
+        shopBtn.children[1],
+        recommendBtn.children[1],
+        likeHeartBtn.children[1]
+      ];
+    }
+    return [];
+  };
+
+  sandbox.__wx_channels_capture_live_data__('finderGetLiveInfo', {
+    liveInfo: { liveId: '2042981058083038925', totalViewerCount: 4663 },
+    bizUserInfo: { bizNickname: '父母力成长课堂' },
+    liveGoodsList: [{ id: 'g1' }, { id: 'g2' }, { id: 'g3' }, { id: 'g4' }, { id: 'g5' }]
+  });
+
+  const syncRequests = requests.filter(r => r.url.endsWith('/live_interaction'));
+  assert.ok(syncRequests.length >= 1);
+  const payload = JSON.parse(syncRequests[syncRequests.length - 1].options.body);
+
+  assert.equal(payload.viewerCount, 4663, 'viewerCount should be 4663');
+  assert.equal(payload.productCount, 38, 'productCount (带货) must be 38');
+  assert.equal(payload.recommendCount, 4, 'recommendCount (推荐) must be 4');
+  assert.equal(payload.likeCount, 4769, 'likeCount (点赞) must be 4769');
+  assert.equal(payload.shareCount, 0, 'shareCount must be 0 (not confused with 38 or 4)');
+});
+
+test('live page mounts copy live CDN button and copies live stream URL to clipboard', async () => {
+  const { sandbox, container } = loadLive();
+
+  let copiedValue = '';
+  sandbox.navigator.clipboard = {
+    async writeText(value) {
+      copiedValue = value;
+    }
+  };
+
+  const copyBtn = container.children.find(element => element.id === '__wx_channels_live_copy_button__');
+  assert.ok(copyBtn, 'copy live CDN button should be mounted');
+  assert.equal(copyBtn.textContent, '等待直播CDN');
+  assert.equal(copyBtn.disabled, true);
+
+  // Capture live info with CDN stream URL
+  sandbox.__wx_channels_capture_live_data__('finderGetLiveInfo', {
+    liveCdnUrl: 'https://stream.example/live_stream_cdn.flv'
+  });
+
+  assert.equal(copyBtn.textContent, '复制直播CDN');
+  assert.equal(copyBtn.disabled, false);
+
+  const clickEvent = {
+    preventDefault() {},
+    stopPropagation() {},
+    stopImmediatePropagation() {},
+  };
+  await copyBtn.click(clickEvent);
+
+  assert.equal(copiedValue, 'https://stream.example/live_stream_cdn.flv', 'should copy live stream CDN URL');
+  assert.equal(copyBtn.textContent, '✅ CDN已复制');
+});

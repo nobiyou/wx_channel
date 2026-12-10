@@ -8,12 +8,13 @@ import (
 	"wx_channel/internal/utils"
 )
 
-// Page polling carries only display metadata, never media URLs or decode keys.
+// Page polling carries display metadata and optional active video snapshot.
 type pageActivity struct {
 	RecordID  string `json:"record_id"`
 	Title     string `json:"title"`
 	Author    string `json:"author"`
 	SourceURL string `json:"source_url"`
+	Raw       string `json:"raw,omitempty"`
 }
 
 func normalizePageActivity(value pageActivity) (pageActivity, error) {
@@ -27,6 +28,9 @@ func normalizePageActivity(value pageActivity) (pageActivity, error) {
 		return pageActivity{}, errors.New("invalid LiteApp activity page")
 	}
 	value.SourceURL = source
+	if len(value.Raw) > 65536 {
+		value.Raw = ""
+	}
 	return value, nil
 }
 

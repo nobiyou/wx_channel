@@ -51,8 +51,10 @@ func (r *statusReporter) update(status Status) []terminalNotice {
 			notice.message = fmt.Sprintf("[LiteApp] 已连接微信 | PID=%d", status.PID)
 		case "detached":
 			notice = terminalNotice{true, "[LiteApp] 微信连接已断开，等待重新连接"}
-		case "unsupported_runtime", "unsupported_platform":
-			notice = terminalNotice{true, "[LiteApp] 当前微信运行环境不受支持，采集连接不可用"}
+		case "unsupported_runtime":
+			notice = terminalNotice{true, "[LiteApp] 当前微信LiteApp组件(flue.dll)版本未适配，原生采集不可用 (请升级微信到最新版或使用旧版微信代理采集)"}
+		case "unsupported_platform":
+			notice = terminalNotice{true, "[LiteApp] 当前系统平台不受支持，原生采集不可用"}
 		case "attach_failed":
 			notice = terminalNotice{true, "[LiteApp] 微信连接失败或已中断，等待重试"}
 		case "stopped":

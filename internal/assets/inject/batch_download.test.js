@@ -219,3 +219,27 @@ test('batch API receives only selections in the active tab', async () => {
   assert.deepEqual(ids(requests[1].videos), ['r1']);
   assert.equal(manager.isDownloading, false);
 });
+
+test('picture tab separates picture feeds and submits image and audio payload to batch API', async () => {
+  const { manager, sandbox, requests } = loadBatch();
+  manager.setVideos([
+    video('v1', 'media'),
+    video('r1', 'live_replay'),
+    video('p1', 'picture', {
+      files: [{ url: 'https://finder.example/1.jpg' }, { url: 'https://finder.example/2.jpg' }],
+      audio_url: 'https://finder.example/bgm.mp3',
+      musicInfo: { name: '背景音乐', artist: '作者A', mediaStreamingUrl: 'https://finder.example/bgm.mp3' }
+    })
+  ]);
+  assert.deepEqual(ids(manager.getVideosForTab('video')), ['v1']);
+  assert.deepEqual(ids(manager.getVideosForTab('live_replay')), ['r1']);
+  assert.deepEqual(ids(manager.getVideosForTab('picture')), ['p1']);
+  assert.equal(manager.setActiveTab('picture'), true);
+  manager.selectAllCurrentPage(true);
+  await sandbox.__batch_download_selected__();
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].videos[0].isPicture, true);
+  assert.deepEqual(requests[0].videos[0].pictureUrls, ['https://finder.example/1.jpg', 'https://finder.example/2.jpg']);
+  assert.equal(requests[0].videos[0].audioUrl, 'https://finder.example/bgm.mp3');
+  assert.equal(requests[0].videos[0].musicName, '背景音乐');
+});

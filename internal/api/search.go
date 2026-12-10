@@ -1225,6 +1225,7 @@ func (s *SearchService) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/search/shared_feed/profile", s.GetSharedFeedProfile)
 	mux.HandleFunc("/api/v1/search/share/resolve", s.ResolveSharedFeedLinks)
 	mux.HandleFunc("/api/v1/search/feed/comments", s.GetFeedCommentList)
+	mux.HandleFunc("/api/v1/search/feed/comment/tree", s.GetFeedCommentTree)
 	mux.HandleFunc("/api/v1/search/feed/comments/export", s.ExportFeedComments)
 	mux.HandleFunc("/api/v1/search/feed/comments/export/status", s.CommentExportStatus)
 	mux.HandleFunc("/api/v1/status", s.GetStatus)
@@ -1255,7 +1256,10 @@ func (s *SearchService) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/channels/shared_feed/profile", s.GetSharedFeedProfile)
 	mux.HandleFunc("/api/channels/share/resolve", s.ResolveSharedFeedLinks)
 	mux.HandleFunc("/api/channels/feed/comment/list", s.GetFeedCommentList)
+	mux.HandleFunc("/api/channels/feed/comment/tree", s.GetFeedCommentTree)
 	mux.HandleFunc("/api/channels/feed/comment/export", s.ExportFeedComments)
 	mux.HandleFunc("/api/channels/feed/comment/export/status", s.CommentExportStatus)
+	mux.HandleFunc("/api/channels/download", s.DownloadVideo)
+	mux.HandleFunc("/api/channels/download/status", s.GetDownloadStatus)
 	mux.HandleFunc("/api/channels/status", s.GetStatus)
 }

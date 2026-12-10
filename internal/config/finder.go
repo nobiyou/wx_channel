@@ -15,7 +15,7 @@ type FinderStartupConfig struct {
 }
 
 func setFinderDefaults(settings *viper.Viper) {
-	settings.SetDefault("finder_mode", "")
+	settings.SetDefault("finder_mode", "web")
 	settings.SetDefault("finder_config", "")
 }
 

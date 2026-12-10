@@ -66,7 +66,7 @@ async function loadNativeCaptureStatus() {
         const states = {
             starting: '正在启动', attaching: '正在连接微信', ready: '已连接微信',
             waiting_process: '等待打开微信视频号', waiting_restart: '等待微信进程重启后重试',
-            unsupported_runtime: '当前微信版本暂不支持', unsupported_platform: '当前系统暂不支持',
+            unsupported_runtime: '微信组件未适配原生Hook (需更新微信)', unsupported_platform: '当前系统暂不支持',
             dependency_unavailable: '采集组件不可用，请检查启动参数', invalid_options: '采集组件路径不可用',
             attach_failed: '连接微信失败', agent_error: '采集出现异常', detached: '微信连接已断开',
             helper_failed: '采集进程启动失败', capture_failed: '视频数据保存失败',
@@ -162,6 +162,19 @@ function renderBrowseTable() {
                 </td>
                 <td onclick="event.stopPropagation();">
                     <div class="table-actions">
+                        ${record.videoUrl ? `
+                        <button class="table-action-btn" onclick="playBrowseRecordVideo('${escapeHtml(record.id)}')" title="在线播放 (流式解密)">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <polygon points="5 3 19 12 5 21 5 3"/>
+                            </svg>
+                        </button>
+                        ` : ''}
+                        <button class="table-action-btn" onclick="copyBrowseRecordVideoUrl('${escapeHtml(record.id)}')" title="复制解密播放链接 (浏览器播放)">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
+                                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+                            </svg>
+                        </button>
                         <button class="table-action-btn" onclick="downloadBrowseRecord('${escapeHtml(record.id)}')" title="下载">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
@@ -379,12 +392,27 @@ function renderBrowseDetailPanel(record) {
             </div>
             
             <div class="video-detail-actions">
+                ${record.videoUrl ? `
+                <button class="btn btn-primary" onclick="playBrowseRecordVideo('${escapeHtml(record.id)}')">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width: 16px; height: 16px;">
+                        <polygon points="5 3 19 12 5 21 5 3"/>
+                    </svg>
+                    在线播放
+                </button>
+                ` : ''}
                 <button class="btn btn-primary" onclick="downloadBrowseRecord('${escapeHtml(record.id)}')">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width: 16px; height: 16px;">
                         <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
                         <polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
                     </svg>
                     下载视频
+                </button>
+                <button class="btn btn-secondary" onclick="copyBrowseRecordVideoUrl('${escapeHtml(record.id)}')">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width: 16px; height: 16px;">
+                        <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
+                        <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+                    </svg>
+                    复制解密播放链接
                 </button>
                 ${record.coverUrl ? `
                 <button class="btn btn-secondary lightbox-trigger" 
@@ -480,6 +508,131 @@ function clearBrowseSelection() {
     renderBrowseTable();
     updateBrowseBatchActions();
 }
+
+// Play video in browse record (streaming decryption)
+function playBrowseRecordVideo(id) {
+    const record = browseState.records.find(r => r.id === id);
+    if (!record || !record.videoUrl) {
+        showMessage('未找到可播放的视频链接', 'warning');
+        return;
+    }
+
+    const serviceUrl = (typeof ConnectionManager !== 'undefined' && ConnectionManager.getServiceUrl && ConnectionManager.getServiceUrl()) || window.location.origin;
+    let streamUrl = record.videoUrl;
+    if (record.decryptKey) {
+        streamUrl = `${serviceUrl}/api/video/play?url=${encodeURIComponent(record.videoUrl)}&key=${encodeURIComponent(record.decryptKey)}`;
+    }
+
+    if (typeof openVideoPlayer === 'function') {
+        openVideoPlayer(streamUrl, record.title || '在线播放', false);
+    } else {
+        window.open(streamUrl, '_blank');
+    }
+}
+window.playBrowseRecordVideo = playBrowseRecordVideo;
+
+// Copy video link (defaults to decrypted playable URL)
+async function copyBrowseRecordVideoUrl(id) {
+    const record = browseState.records.find(r => r.id === id);
+    if (!record || !record.videoUrl) {
+        showMessage('未找到视频链接', 'warning');
+        return;
+    }
+
+    let urlToCopy = record.videoUrl;
+    let msg = '视频链接已复制到剪贴板';
+    if (record.decryptKey) {
+        const serviceUrl = (typeof ConnectionManager !== 'undefined' && ConnectionManager.getServiceUrl && ConnectionManager.getServiceUrl()) || window.location.origin;
+        urlToCopy = `${serviceUrl}/api/video/play?url=${encodeURIComponent(record.videoUrl)}&key=${encodeURIComponent(record.decryptKey)}`;
+        msg = '解密播放链接已复制 (可直接在浏览器播放)';
+    }
+
+    try {
+        const textarea = document.createElement('textarea');
+        textarea.value = urlToCopy;
+        textarea.style.cssText = 'position:fixed;left:-9999px;top:-9999px;opacity:0;';
+        document.body.appendChild(textarea);
+        textarea.select();
+        let ok = false;
+        try { ok = document.execCommand('copy') !== false; } catch (_) {}
+        textarea.remove();
+        if (!ok && navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(urlToCopy);
+        }
+        showMessage(msg, 'success');
+    } catch (e) {
+        showMessage('复制失败: ' + e.message, 'error');
+    }
+}
+window.copyBrowseRecordVideoUrl = copyBrowseRecordVideoUrl;
+
+// Copy raw un-decrypted CDN URL
+async function copyBrowseRecordRawVideoUrl(id) {
+    const record = browseState.records.find(r => r.id === id);
+    if (!record || !record.videoUrl) {
+        showMessage('未找到视频链接', 'warning');
+        return;
+    }
+
+    try {
+        const textarea = document.createElement('textarea');
+        textarea.value = record.videoUrl;
+        textarea.style.cssText = 'position:fixed;left:-9999px;top:-9999px;opacity:0;';
+        document.body.appendChild(textarea);
+        textarea.select();
+        let ok = false;
+        try { ok = document.execCommand('copy') !== false; } catch (_) {}
+        textarea.remove();
+        if (!ok && navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(record.videoUrl);
+        }
+        showMessage('原始视频链接已复制 (未解密CDN地址)', 'success');
+    } catch (e) {
+        showMessage('复制失败: ' + e.message, 'error');
+    }
+}
+window.copyBrowseRecordRawVideoUrl = copyBrowseRecordRawVideoUrl;
+
+async function copyBrowseRecordPageUrl(id) {
+    const record = browseState.records.find(r => r.id === id);
+    if (!record) {
+        showMessage('未找到视频记录', 'warning');
+        return;
+    }
+
+    let pageUrl = record.pageUrl || '';
+    if (!pageUrl || pageUrl.includes('liteapp.weixin.qq.com')) {
+        if (record.id) {
+            pageUrl = 'https://channels.weixin.qq.com/web/pages/feed?oid=' + encodeURIComponent(record.id);
+            if (record.nonceId) pageUrl += '&nid=' + encodeURIComponent(record.nonceId);
+            pageUrl += '&objectId=' + encodeURIComponent(record.id);
+            if (record.nonceId) pageUrl += '&nonceId=' + encodeURIComponent(record.nonceId);
+        }
+    }
+
+    if (!pageUrl) {
+        showMessage('未找到视频号页面链接', 'warning');
+        return;
+    }
+
+    try {
+        const textarea = document.createElement('textarea');
+        textarea.value = pageUrl;
+        textarea.style.cssText = 'position:fixed;left:-9999px;top:-9999px;opacity:0;';
+        document.body.appendChild(textarea);
+        textarea.select();
+        let ok = false;
+        try { ok = document.execCommand('copy') !== false; } catch (_) {}
+        textarea.remove();
+        if (!ok && navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(pageUrl);
+        }
+        showMessage('视频号页面链接已复制 (建议在微信中打开)', 'success');
+    } catch (e) {
+        showMessage('复制失败: ' + e.message, 'error');
+    }
+}
+window.copyBrowseRecordPageUrl = copyBrowseRecordPageUrl;
 
 // Download single record
 async function downloadBrowseRecord(id) {

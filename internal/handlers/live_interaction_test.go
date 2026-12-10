@@ -19,12 +19,13 @@ func TestLiveInteractionStore(t *testing.T) {
 		Anchor:       "科技先锋",
 		Title:        "新品发布会直播",
 		Status:       "living",
-		OnlineCount:  1500,
-		LikeCount:    3000,
-		ViewerCount:  12000,
-		Heat:         227,
-		ShareCount:   489,
-		ProductCount: 349,
+		OnlineCount:    1500,
+		LikeCount:      3000,
+		RecommendCount: 88,
+		ViewerCount:    12000,
+		Heat:           227,
+		ShareCount:     489,
+		ProductCount:   349,
 		Messages: []LiveMessage{
 			{ID: "m1", Type: "danmaku", Nickname: "用户A", Content: "大家好", Timestamp: time.Now().Unix()},
 			{ID: "m2", Type: "enter", Nickname: "用户B", Timestamp: time.Now().Unix()},
@@ -39,8 +40,8 @@ func TestLiveInteractionStore(t *testing.T) {
 	if state.LiveID != "live_1001" || state.OnlineCount != 1500 {
 		t.Fatalf("unexpected state: %+v", state)
 	}
-	if state.Heat != 227 || state.ShareCount != 489 || state.ProductCount != 349 {
-		t.Fatalf("unexpected stats: heat=%d share=%d product=%d", state.Heat, state.ShareCount, state.ProductCount)
+	if state.Heat != 227 || state.ShareCount != 489 || state.ProductCount != 349 || state.RecommendCount != 88 {
+		t.Fatalf("unexpected stats: heat=%d share=%d product=%d recommend=%d", state.Heat, state.ShareCount, state.ProductCount, state.RecommendCount)
 	}
 	if len(state.Messages) != 2 {
 		t.Fatalf("expected 2 messages, got %d", len(state.Messages))
@@ -65,6 +66,9 @@ func TestLiveInteractionStore(t *testing.T) {
 	state = GetLatestLiveInteraction()
 	if state.OnlineCount != 2200 || state.LikeCount != 5000 {
 		t.Fatalf("expected updated counts, got online=%d like=%d", state.OnlineCount, state.LikeCount)
+	}
+	if state.RecommendCount != 88 {
+		t.Fatalf("expected recommend count to persist, got %d", state.RecommendCount)
 	}
 	// m2 被去重，总共应有 3 条消息: m1, m2, m3
 	if len(state.Messages) != 3 {
@@ -321,5 +325,48 @@ func TestLiveInteraction_MessageFormattingAndRealDataLog(t *testing.T) {
 	newMsgs2 := UpdateLiveInteraction(snapshot)
 	if len(newMsgs2) != 0 {
 		t.Fatalf("expected 0 new messages on duplicate sync, got %d", len(newMsgs2))
+	}
+}
+
+func TestLiveInteraction_DeduplicatesAcrossApiAndDomAndBadgePrefixes(t *testing.T) {
+	ResetLiveInteraction()
+
+	// 1. 网络接口推送真实消息
+	apiSnapshot := &LiveInteractionSnapshot{
+		LiveID: "live_dedup_test",
+		Messages: []LiveMessage{
+			{ID: "net_1001", Type: "danmaku", Nickname: "笑而不语.", Content: "不露脸 不是本人玩的"},
+			{ID: "net_1002", Type: "danmaku", Nickname: "悠然0028", Content: "幻想圣域90级解锁惊喜"},
+			{ID: "net_1003", Type: "enter", Nickname: "A**"},
+			{ID: "net_1004", Type: "danmaku", Nickname: "张三", Content: "666"},
+		},
+	}
+	newMsgs := UpdateLiveInteraction(apiSnapshot)
+	if len(newMsgs) != 4 {
+		t.Fatalf("expected 4 initial API messages, got %d", len(newMsgs))
+	}
+
+	// 2. 模拟随后通过 DOM 抓取重复提交的消息（包含相同的普通评论、带粉丝团前缀的评论、以及重复进房）
+	domSnapshot := &LiveInteractionSnapshot{
+		LiveID: "live_dedup_test",
+		Messages: []LiveMessage{
+			// DOM 普通重复评论
+			{ID: "dom:comment:笑而不语.:不露脸 不是本人玩的", Type: "danmaku", Nickname: "笑而不语.", Content: "不露脸 不是本人玩的"},
+			// DOM 带粉丝团标签前缀的昵称变体
+			{ID: "dom:comment:白家团悠然0028:幻想圣域90级解锁惊喜", Type: "danmaku", Nickname: "白家团悠然0028", Content: "幻想圣域90级解锁惊喜"},
+			// DOM 重复进房
+			{ID: "dom:enter:A**", Type: "enter", Nickname: "A**"},
+			// 不同用户发送的相同简短弹幕（应当保留，不应误杀）
+			{ID: "net_1005", Type: "danmaku", Nickname: "李四", Content: "666"},
+		},
+	}
+	newMsgs2 := UpdateLiveInteraction(domSnapshot)
+
+	// 仅“李四”的 666 应该作为新消息被保留，其余 3 条 DOM 重复项应被完全过滤
+	if len(newMsgs2) != 1 {
+		t.Fatalf("expected only 1 valid new message (李四), got %d: %+v", len(newMsgs2), newMsgs2)
+	}
+	if newMsgs2[0].Nickname != "李四" || newMsgs2[0].Content != "666" {
+		t.Fatalf("unexpected preserved message: %+v", newMsgs2[0])
 	}
 }

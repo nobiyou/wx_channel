@@ -316,7 +316,7 @@ test('list counts remain stable while scrolling and increase only for newly load
   env.api.tick([{request_id:event.request_id,state:'completed'}]);
   env.card('15047332344195321148', 'ProfileFeedPreviewCard');
   const hidden = env.card('15057427781354331079', 'ProfileFeedPreviewCard'); hidden.subTree.el.style.display = 'none';
-  const image = env.card('15057476606392475199', 'ProfileFeedPreviewCard'); image.props.obj.objectDesc.mediaType = 2;
+  const live = env.card('15057476606392475199', 'ProfileFeedPreviewCard'); live.props.obj.objectDesc.mediaType = 9;
   env.api.tick([]); assert.match(button.textContent, /（3）/);
 });
 
@@ -379,14 +379,14 @@ test('click selects the active component now, preserving uint64 strings', () => 
   assert.equal(button.disabled, true);
 });
 
-test('ambiguous, hidden, detached, non-video and rounded IDs never queue a download', () => {
-  for (const mode of ['ambiguous', 'hidden', 'detached', 'image', 'unsafe-id']) {
+test('ambiguous, hidden, detached, unsupported-type and rounded IDs never queue a download', () => {
+  for (const mode of ['ambiguous', 'hidden', 'detached', 'unsupported-type', 'unsafe-id']) {
     const env = environment();
     const active = env.feed('15057476606392475199', true);
     if (mode === 'ambiguous') env.feed('15057427781354331079', true);
     if (mode === 'hidden') env.window.document.visibilityState = 'hidden';
     if (mode === 'detached') active.subTree.el.isConnected = false;
-    if (mode === 'image') active.props.feed.objectDesc.mediaType = 2;
+    if (mode === 'unsupported-type') active.props.feed.objectDesc.mediaType = 9;
     if (mode === 'unsafe-id') active.props.feed.id = 15057476606392475199;
     env.api.tick([]);
     env.elements.get('wx-liteapp-download')?.onclick({ isTrusted: true, preventDefault() {}, stopPropagation() {} });
@@ -580,4 +580,38 @@ test('a change of Finder application cannot reuse previously selected list items
   const oldStart=env.elements.get('batch-download-btn');
   env.window.location.pathname=env.window.location.pathname.replace(/wxalite[^/]+/,'wxaliteanother_app');
   click(oldStart); assert.equal(env.api.tick([]).events.length,0);
+});
+
+test('picture feeds with background music expose bundle download option and preserve all images and musicInfo', () => {
+  const env = environment();
+  const active = env.feed('15072504235561392284', true);
+  active.props.feed.objectDesc.mediaType = 2;
+  active.props.feed.objectDesc.description = '图文标题';
+  active.props.feed.objectDesc.media = [
+    { url: 'https://finder.example/img1.jpg', thumbUrl: 'https://finder.example/thumb1.jpg', width: 1152, height: 2048 },
+    { url: 'https://finder.example/img2.jpg', thumbUrl: 'https://finder.example/thumb2.jpg', width: 1150, height: 2048 }
+  ];
+  active.props.feed.objectDesc.followPostInfo = {
+    musicInfo: {
+      name: '时光书屋62的背景声音',
+      artist: '时光书屋62',
+      mediaStreamingUrl: 'https://finder.example/audio.mp3'
+    }
+  };
+  env.api.tick([]);
+  const button = env.elements.get('wx-liteapp-download');
+  assert.equal(button.disabled, false);
+  click(button);
+  const menu = env.elements.get('wx-download-menu');
+  assert.ok(menu);
+  assert.match(menu.innerHTML, /打包下载图文 \(2张图片 \+ 音频\)/);
+  assert.match(menu.innerHTML, /时光书屋62的背景声音/);
+  assert.doesNotMatch(menu.innerHTML, /复制解密播放链接/);
+  choosePrimary(env);
+  const { events } = env.api.tick([]);
+  assert.equal(events.length, 1);
+  const snapshot = JSON.parse(events[0].raw);
+  assert.equal(snapshot.objectDesc.mediaType, 2);
+  assert.equal(snapshot.objectDesc.media.length, 2);
+  assert.equal(snapshot.objectDesc.followPostInfo.musicInfo.mediaStreamingUrl, 'https://finder.example/audio.mp3');
 });

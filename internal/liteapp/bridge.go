@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"wx_channel/internal/assets"
+	"wx_channel/internal/database"
 )
 
 //go:embed page.js
@@ -80,6 +81,7 @@ type Status struct {
 type Bridge struct {
 	options  Options
 	accept   func(string, time.Time) (int, error)
+	record   func(pageActivity, time.Time) (*database.BrowseRecord, bool, error)
 	mu       sync.RWMutex
 	status   Status
 	pageSeen time.Time
@@ -90,6 +92,11 @@ type Bridge struct {
 	download         func(context.Context, PageDownload) error
 	pageRequest      func(PageDownload)
 	search           *searchCalls
+}
+
+// SetActivityRecorder connects active video playback notifications to the browse store.
+func (b *Bridge) SetActivityRecorder(record func(pageActivity, time.Time) (*database.BrowseRecord, bool, error)) {
+	b.record = record
 }
 
 // SetPageDownloader enables page controls only when the app owns a downloader.
@@ -320,6 +327,16 @@ func (b *Bridge) consumeEvent(raw []byte) error {
 			return err
 		}
 		logPageActivity(activity)
+		if b.record != nil && activity.RecordID != "" {
+			if record, isNew, err := b.record(activity, time.Now()); err == nil && record != nil {
+				b.mu.Lock()
+				if isNew {
+					b.status.Records++
+				}
+				b.status.LastCaptureAt = time.Now().UTC().Format(time.RFC3339Nano)
+				b.mu.Unlock()
+			}
+		}
 		return nil
 	}
 	if event.Kind == "search_response" {

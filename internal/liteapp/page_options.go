@@ -28,6 +28,10 @@ func resolvePageOptions(request PageDownload, record database.BrowseRecord) (*da
 	if record.Title == "" {
 		record.Title = record.ID
 	}
+	if record.MediaType == 2 || len(record.PictureURLs) > 0 {
+		record.FileFormat = "zip"
+		return &record, nil
+	}
 	if request.FileFormat == "" {
 		return &record, nil
 	}

@@ -80,7 +80,132 @@ func (d *LocalVideoDownloader) Download(ctx context.Context, request VideoDownlo
 // DownloadCaptured accepts the app-validated current page selection. MCP callers
 // continue to use Download, which resolves its source only from the repository.
 func (d *LocalVideoDownloader) DownloadCaptured(ctx context.Context, record database.BrowseRecord, force bool) (VideoDownloadResult, error) {
+	if record.MediaType == 2 || len(record.PictureURLs) > 0 {
+		return d.DownloadPictureBundle(ctx, record, force)
+	}
 	return d.download(ctx, VideoDownloadRequest{RecordID: record.ID, ForceRedownload: force}, &record)
+}
+
+// DownloadPictureBundle downloads all images and optional audio of a picture feed into a single ZIP file.
+func (d *LocalVideoDownloader) DownloadPictureBundle(ctx context.Context, record database.BrowseRecord, force bool) (VideoDownloadResult, error) {
+	if err := ctx.Err(); err != nil {
+		return VideoDownloadResult{}, err
+	}
+	recordID := strings.TrimSpace(record.ID)
+	if recordID == "" || len(recordID) > 512 {
+		return VideoDownloadResult{}, errors.New("invalid_argument: record_id is required")
+	}
+	if strings.TrimSpace(d.downloadsDir) == "" {
+		return VideoDownloadResult{}, errors.New("download_unavailable: the downloads directory is unavailable")
+	}
+	if database.GetDB() == nil {
+		return VideoDownloadResult{}, errors.New("local_database_unavailable: the wx_channel database is not initialized")
+	}
+	if len(record.PictureURLs) == 0 && strings.TrimSpace(record.MusicURL) == "" {
+		return VideoDownloadResult{}, errors.New("download_source_unavailable: no picture or audio URLs available")
+	}
+
+	downloadRepo := database.NewDownloadRecordRepository()
+	downloadID := recordID + ":picture_zip"
+	existing, err := downloadRepo.GetByID(downloadID)
+	if err != nil {
+		return VideoDownloadResult{}, errors.New("local_database_query_failed: cannot read the download record")
+	}
+	if !force && existing != nil && existing.Status == database.DownloadStatusCompleted {
+		if safePath, info, ok := d.existingLocalFile(existing.FilePath); ok && info.Size() > 0 {
+			return VideoDownloadResult{
+				RecordID: recordID, DownloadRecordID: existing.ID, Title: existing.Title,
+				Status: database.DownloadStatusCompleted, RelativePath: d.relativePath(safePath),
+				SizeBytes: info.Size(), Skipped: true,
+			}, nil
+		}
+	}
+
+	if err := os.MkdirAll(d.downloadsDir, 0755); err != nil {
+		return VideoDownloadResult{}, errors.New("download_unavailable: cannot prepare the downloads directory")
+	}
+	authorDir := filepath.Join(d.downloadsDir, utils.CleanFolderName(record.Author))
+	if err := d.ensureDirectoryInsideDownloads(authorDir); err != nil {
+		return VideoDownloadResult{}, errors.New("path_forbidden: the download target is outside the configured downloads directory")
+	}
+	if err := os.MkdirAll(authorDir, 0755); err != nil {
+		return VideoDownloadResult{}, errors.New("download_unavailable: cannot prepare the author directory")
+	}
+
+	baseName, requiredSuffix := d.buildFilename(record, true)
+	zipFilename := utils.EnsureExtension(strings.TrimSuffix(baseName, filepath.Ext(baseName)), ".zip")
+	requiredSuffix = strings.TrimSuffix(requiredSuffix, filepath.Ext(requiredSuffix))
+	finalPath := utils.BuildDownloadFilePath(authorDir, zipFilename, requiredSuffix)
+	if !force {
+		finalPath = utils.GenerateUniquePathWithSuffix(authorDir, zipFilename, requiredSuffix)
+	}
+	tmpPath := utils.BuildTempDownloadPath(finalPath, recordID)
+
+	downloadRecord := existing
+	if downloadRecord == nil {
+		downloadRecord = &database.DownloadRecord{ID: downloadID, VideoID: recordID}
+	}
+	if strings.TrimSpace(downloadRecord.ID) == "" {
+		downloadRecord.ID = downloadID
+	}
+	downloadRecord.VideoID = recordID
+	downloadRecord.Title = record.Title
+	downloadRecord.Author = record.Author
+	downloadRecord.CoverURL = record.CoverURL
+	downloadRecord.Duration = record.Duration
+	downloadRecord.FileSize = 0
+	downloadRecord.FilePath = finalPath
+	downloadRecord.Format = "zip"
+	downloadRecord.Resolution = record.Resolution
+	downloadRecord.Status = database.DownloadStatusInProgress
+	downloadRecord.DownloadTime = time.Now()
+	downloadRecord.ErrorMessage = ""
+	downloadRecord.LikeCount = record.LikeCount
+	downloadRecord.CommentCount = record.CommentCount
+	downloadRecord.ForwardCount = record.ForwardCount
+	downloadRecord.FavCount = record.FavCount
+	downloadRecord.MetricsSnapshot = record.MetricsSnapshot
+	if err := downloadRepo.Create(downloadRecord); err != nil {
+		return VideoDownloadResult{}, errors.New("download_record_save_failed: cannot create the download record")
+	}
+
+	result, bundleErr := services.DownloadPictureBundle(ctx, services.PictureBundleRequest{
+		ID:            recordID,
+		Title:         record.Title,
+		Author:        record.Author,
+		PictureURLs:   record.PictureURLs,
+		MusicURL:      record.MusicURL,
+		MusicName:     record.MusicName,
+		MusicSinger:   record.MusicSinger,
+		TargetZipPath: finalPath,
+		TempZipPath:   tmpPath,
+		OnProgress: func(downloaded int64, total int64, percentage float64) {
+			if d.onProgress != nil {
+				d.onProgress(percentage, downloaded, total)
+			}
+		},
+	})
+	if bundleErr != nil {
+		d.markDownloadFailed(downloadRepo, downloadRecord)
+		return VideoDownloadResult{}, fmt.Errorf("download_failed: %w", bundleErr)
+	}
+
+	downloadRecord.FilePath = result.ZipPath
+	downloadRecord.FileSize = result.SizeBytes
+	downloadRecord.Status = database.DownloadStatusCompleted
+	downloadRecord.DownloadTime = time.Now()
+	downloadRecord.ErrorMessage = ""
+	if err := downloadRepo.Update(downloadRecord); err != nil {
+		return VideoDownloadResult{}, errors.New("download_record_save_failed: cannot finalize the download record")
+	}
+	return VideoDownloadResult{
+		RecordID:         recordID,
+		DownloadRecordID: downloadRecord.ID,
+		Title:            record.Title,
+		Status:           database.DownloadStatusCompleted,
+		RelativePath:     d.relativePath(result.ZipPath),
+		SizeBytes:        result.SizeBytes,
+	}, nil
 }
 
 func (d *LocalVideoDownloader) download(ctx context.Context, request VideoDownloadRequest, captured *database.BrowseRecord) (VideoDownloadResult, error) {

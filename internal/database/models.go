@@ -40,6 +40,8 @@ type BrowseRecord struct {
 	MusicSinger     string    `json:"musicSinger,omitempty"`
 	MusicURL        string    `json:"musicUrl,omitempty"`
 	Topics          []string  `json:"topics,omitempty"`
+	MediaType       int64     `json:"mediaType,omitempty"`
+	PictureURLs     []string  `json:"pictureUrls,omitempty"`
 }
 
 // DownloadRecord 表示视频下载记录

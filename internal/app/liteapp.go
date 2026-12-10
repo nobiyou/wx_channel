@@ -16,6 +16,7 @@ import (
 func (app *App) startNativeCapture(parent context.Context) func() {
 	store := liteapp.NewStore()
 	bridge := liteapp.New(app.LiteAppOptions, store.Accept)
+	bridge.SetActivityRecorder(store.RecordActive)
 	app.RuntimeDiagnostics.SetNativeCaptureProvider(bridge.Snapshot)
 	if app.LiteAppOptions.DLL == "" {
 		return func() {}
@@ -57,6 +58,8 @@ func (app *App) startNativeCapture(parent context.Context) func() {
 			info := liteapp.DownloadLogInfo{Title: record.Title, Format: record.FileFormat}
 			if request.Action == "cover" {
 				info.Format = "jpg"
+			} else if record.MediaType == 2 || len(record.PictureURLs) > 0 {
+				info.Format = "zip"
 			}
 			if request.OnPrepared != nil {
 				request.OnPrepared(info)

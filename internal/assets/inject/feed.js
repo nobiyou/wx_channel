@@ -579,12 +579,86 @@ function __handle_feed_download_click() {
   __show_feed_download_options(profile);
 }
 
+function __get_feed_page_url(profile) {
+  if (window.__wxDownloadUI && typeof window.__wxDownloadUI.getVideoPageUrl === 'function') {
+    return window.__wxDownloadUI.getVideoPageUrl(profile);
+  }
+  if (profile && profile.pageUrl && /^https?:\/\//i.test(profile.pageUrl) && !profile.pageUrl.includes('liteapp.weixin.qq.com')) return profile.pageUrl;
+  if (profile && profile.shareUrl && /^https?:\/\//i.test(profile.shareUrl)) return profile.shareUrl;
+  var id = (profile && (profile.id || profile.objectId || profile.feedId)) || '';
+  var nonce = (profile && (profile.nonce_id || profile.nonceId || profile.objectNonceId)) || '';
+  if (typeof location !== 'undefined' && location.href) {
+    if (location.pathname && location.pathname.includes('/pages/feed')) {
+      if (!id || location.href.indexOf(id) !== -1 || location.search.includes('oid=')) {
+        if (!location.host.includes('liteapp.weixin.qq.com')) {
+          return location.href;
+        }
+      }
+    }
+  }
+  if (id) {
+    var base = 'https://channels.weixin.qq.com/web/pages/feed?oid=' + encodeURIComponent(id);
+    if (nonce) base += '&nid=' + encodeURIComponent(nonce);
+    base += '&objectId=' + encodeURIComponent(id);
+    if (nonce) base += '&nonceId=' + encodeURIComponent(nonce);
+    return base;
+  }
+  return typeof location !== 'undefined' && location.href && !location.host.includes('liteapp.weixin.qq.com') ? location.href : '';
+}
+
+function __copy_text_fallback(text) {
+  if (window.__wxDownloadUI && typeof window.__wxDownloadUI.copyText === 'function') {
+    return window.__wxDownloadUI.copyText(text);
+  }
+  return new Promise(function (resolve, reject) {
+    if (!text) return reject(new Error('no text'));
+    var nav = typeof navigator !== 'undefined' ? navigator : null;
+    function tryExec() {
+      var textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.setAttribute('readonly', '');
+      textarea.style.cssText = 'position:fixed;left:-9999px;top:-9999px;opacity:0;z-index:-1;';
+      document.body.appendChild(textarea);
+      var ok = false;
+      try {
+        textarea.focus();
+        textarea.select();
+        textarea.setSelectionRange(0, textarea.value.length);
+        ok = document.execCommand('copy') !== false;
+      } catch (e) {
+        ok = false;
+      }
+      if (textarea.parentNode) textarea.parentNode.removeChild(textarea);
+      if (ok) resolve(); else reject(new Error('copy failed'));
+    }
+    if (nav && nav.clipboard && typeof nav.clipboard.writeText === 'function') {
+      nav.clipboard.writeText(text).then(resolve).catch(tryExec);
+    } else {
+      tryExec();
+    }
+  });
+}
+
 /** Feed页面下载选项菜单 */
 function __show_feed_download_options(profile) {
   return __wxDownloadUI.showOptions({
     profile: profile, hasOriginal: __wx_channels_has_true_original__(profile), primaryLabel: __wx_channels_primary_download_label__(profile),
     anchor: document.getElementById('wx-feed-download-icon'),
-    onVideo: __wx_channels_handle_click_download__, onCover: __wx_channels_handle_download_cover, onExport: __wx_channels_export_current_raw_json__
+    onVideo: __wx_channels_handle_click_download__, onCover: __wx_channels_handle_download_cover, onExport: __wx_channels_export_current_raw_json__,
+    onCopyDecryptedLink: function () {
+      var decUrl = (window.__wxDownloadUI && typeof window.__wxDownloadUI.getDecryptedVideoUrl === 'function')
+        ? window.__wxDownloadUI.getDecryptedVideoUrl(profile)
+        : '';
+      if (decUrl) {
+        __copy_text_fallback(decUrl).then(function () {
+          __wx_log({ level: 'info', msg: '✅ 解密播放链接已复制 (可直接在浏览器播放)' });
+        }).catch(function () {
+          __wx_log({ level: 'error', msg: '❌ 复制解密播放链接失败' });
+        });
+      } else {
+        __wx_log({ level: 'warn', msg: '⚠️ 未找到视频链接' });
+      }
+    }
   });
 }
 /** Feed页面按钮注入入口 */

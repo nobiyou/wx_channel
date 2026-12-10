@@ -27,7 +27,8 @@
   function pageKey() { return root.location.pathname + (root.location.search || '') + (root.location.hash || ''); }
   function downloadable(feed) {
     const desc = feed?.objectDesc, media = desc?.media?.[0];
-    if (typeof feed?.id !== 'string' || !/^[0-9]{1,32}$/.test(feed.id) || desc?.mediaType !== 4 ||
+    const mediaType = desc?.mediaType;
+    if (typeof feed?.id !== 'string' || !/^[0-9]{1,32}$/.test(feed.id) || (mediaType !== 4 && mediaType !== 2) ||
       !media || typeof media.url !== 'string' || media.url.length > 16384 ||
       (media.decodeKey && typeof media.decodeKey !== 'string')) return false;
     try { return ['http:', 'https:'].includes(new URL(media.url).protocol); } catch (_) { return false; }
@@ -76,11 +77,17 @@
       author: feed ? String(feed.contact?.nickname || '').slice(0,120) : '', source_url: route.url };
   }
   function snapshot(feed) {
-    const media = feed?.objectDesc?.media?.[0] || {}, part = {};
-    for (const name of ['url', 'urlToken', 'decodeKey', 'videoPlayLen', 'width', 'height', 'fileSize', 'cdnFileSize', 'thumbUrl', 'coverUrl', 'fullUrl', 'fullURL', 'fullThumbUrl', 'fullWidth', 'fullHeight', 'fullFileSize', 'spec']) {
-      if (media[name] !== undefined) part[name] = media[name];
-    }
-    part.thumbUrl = media.thumbUrl || media.coverUrl || feed.thumbUrl || feed.coverUrl || '';
+    const mediaType = feed?.objectDesc?.mediaType === 2 ? 2 : 4;
+    const rawMedia = Array.isArray(feed?.objectDesc?.media) ? feed.objectDesc.media : [];
+    const pickMedia = (m) => {
+      const item = {};
+      for (const name of ['url', 'urlToken', 'decodeKey', 'videoPlayLen', 'width', 'height', 'fileSize', 'cdnFileSize', 'thumbUrl', 'coverUrl', 'fullUrl', 'fullURL', 'fullThumbUrl', 'fullWidth', 'fullHeight', 'fullFileSize', 'spec']) {
+        if (m && m[name] !== undefined) item[name] = m[name];
+      }
+      item.thumbUrl = m?.thumbUrl || m?.coverUrl || feed.thumbUrl || feed.coverUrl || '';
+      return item;
+    };
+    const mediaList = mediaType === 2 ? rawMedia.slice(0, 64).map(pickMedia) : [pickMedia(rawMedia[0] || {})];
     const contact = {
       nickname: feed.contact?.nickname || '',
       username: feed.contact?.username || '',
@@ -91,13 +98,15 @@
     if (feed.contact?.authProfession) contact.authProfession = feed.contact.authProfession;
     if (feed.contact?.coverImgUrl || feed.contact?.cover_img_url) contact.coverImgUrl = feed.contact.coverImgUrl || feed.contact.cover_img_url;
 
-    const objectDesc = { mediaType: 4, description: feedTitle(feed), media: [part] };
+    const objectDesc = { mediaType, description: feedTitle(feed), media: mediaList };
     if (feed.objectDesc?.extReading) objectDesc.extReading = feed.objectDesc.extReading;
     else if (feed.objectDesc?.ext_reading) objectDesc.extReading = feed.objectDesc.ext_reading;
     if (feed.objectDesc?.topic) objectDesc.topic = feed.objectDesc.topic;
     else if (feed.objectDesc?.topics) objectDesc.topic = feed.objectDesc.topics;
     if (feed.objectDesc?.audioInfo) objectDesc.audioInfo = feed.objectDesc.audioInfo;
     else if (feed.objectDesc?.audio_info) objectDesc.audioInfo = feed.objectDesc.audio_info;
+    if (feed.objectDesc?.followPostInfo) objectDesc.followPostInfo = feed.objectDesc.followPostInfo;
+    else if (feed.objectDesc?.follow_post_info) objectDesc.followPostInfo = feed.objectDesc.follow_post_info;
 
     const value = { id: feed.id, contact, objectDesc };
     for (const name of ['likeCount', 'commentCount', 'favCount', 'forwardCount', 'createtime']) {
@@ -117,10 +126,12 @@
     const selectedPage = pageKey(), selectedID = feed.id, details = batch.describe(snapshot(feed));
     const home = root.__wxChannelLiteAppRoute.resolve(root.location).page === 'home';
     const tabName = home ? document.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.trim().slice(0,16) : '';
-    let description = tabName ? '可下载当前' + tabName + '视频' : '';
+    const isPicture = feed.objectDesc?.mediaType === 2;
+    let description = tabName ? '可下载当前' + tabName + (isPicture ? '图文' : '视频') : (isPicture ? '图文作品' : '');
+    const musicInfo = feed.objectDesc?.followPostInfo?.musicInfo || feed.objectDesc?.follow_post_info?.music_info;
     const audio = feed.objectDesc?.audioInfo || feed.objectDesc?.audio_info;
-    const song = audio?.songName || audio?.song_name || audio?.name;
-    if (song) description += (description ? ' · ' : '') + '🎵 原声: ' + String(song).slice(0, 24);
+    const song = musicInfo?.name || musicInfo?.songName || audio?.songName || audio?.song_name || audio?.name;
+    if (song) description += (description ? ' · ' : '') + '🎵 音频: ' + String(song).slice(0, 24);
     menuFeed = selectedID; menuPage = selectedPage;
     function current() { const active = selection().feed; return pageKey() === selectedPage && active?.id === selectedID ? active : null; }
     function download(action, fileFormat = '') {
@@ -132,6 +143,48 @@
       title: tabName ? tabName + ' 下载选项' : '下载选项', description,
       onVideo: spec => download('video', spec?.fileFormat || details.primaryFormat),
       onCover: () => download('cover'),
+      onCopyVideoLink() {
+        const active = current(); if (!active) return;
+        const activeDetails = batch.describe(snapshot(active));
+        const urlToCopy = (typeof root.__wx_channels_get_original_video_url__ === 'function' ? root.__wx_channels_get_original_video_url__(activeDetails.profile) : '') || activeDetails.profile?.url || '';
+        if (urlToCopy) {
+          ui.copyText(urlToCopy).then(() => {
+            feedbackID = active.id; feedback = '✅ 视频链接已复制'; refresh();
+          }).catch(() => {
+            feedbackID = active.id; feedback = '❌ 复制失败'; refresh();
+          });
+        } else {
+          feedbackID = active.id; feedback = '⚠️ 未找到视频链接'; refresh();
+        }
+      },
+      onCopyPageLink() {
+        const active = current(); if (!active) return;
+        const activeDetails = batch.describe(snapshot(active));
+        const pageUrl = ui.getVideoPageUrl(activeDetails.profile || active);
+        if (pageUrl) {
+          ui.copyText(pageUrl).then(() => {
+            feedbackID = active.id; feedback = '✅ 页面链接已复制'; refresh();
+          }).catch(() => {
+            feedbackID = active.id; feedback = '❌ 复制失败'; refresh();
+          });
+        } else {
+          feedbackID = active.id; feedback = '⚠️ 未找到页面链接'; refresh();
+        }
+      },
+      onCopyLink() {
+        const active = current(); if (!active) return;
+        const activeDetails = batch.describe(snapshot(active));
+        const urlToCopy = (typeof root.__wx_channels_get_original_video_url__ === 'function' ? root.__wx_channels_get_original_video_url__(activeDetails.profile) : '') || activeDetails.profile?.url || '';
+        if (urlToCopy) {
+          ui.copyText(urlToCopy).then(() => {
+            feedbackID = active.id; feedback = '✅ 视频链接已复制'; refresh();
+          }).catch(() => {
+            feedbackID = active.id; feedback = '❌ 复制失败'; refresh();
+          });
+        } else {
+          feedbackID = active.id; feedback = '⚠️ 未找到视频链接'; refresh();
+        }
+      },
       onExport() {
         const active = current(); if (!active) return;
         const url = URL.createObjectURL(new Blob([snapshot(active)], {type:'application/json'}));

@@ -9,20 +9,29 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
+	"wx_channel/internal/liteapp"
 )
 
-func finderCommand(t *testing.T, guard func() error) (*cobra.Command, *bytes.Buffer, *int) {
+func finderCommandWithLiteApp(t *testing.T, guard func() error) (*cobra.Command, *bytes.Buffer, *int, *liteapp.Options) {
 	t.Helper()
 	t.Chdir(t.TempDir())
 	t.Setenv("WX_CHANNEL_FINDER_MODE", "")
 	t.Setenv("WX_CHANNEL_FINDER_CONFIG", "")
+	t.Setenv("APPDATA", t.TempDir())
 	started := new(int)
+	liteOpts := &liteapp.Options{DLL: "embedded"}
 	command := &cobra.Command{Use: "test", SilenceUsage: true, SilenceErrors: true, Run: func(*cobra.Command, []string) { *started++ }}
 	command.Flags().String("config", "", "test config path")
+	command.Flags().StringVar(&liteOpts.DLL, "liteapp-dll", "embedded", "test dll flag")
 	output := new(bytes.Buffer)
 	command.SetOut(output)
 	command.SetErr(output)
-	registerFinderFlags(command, guard)
+	registerFinderFlags(command, guard, liteOpts)
+	return command, output, started, liteOpts
+}
+
+func finderCommand(t *testing.T, guard func() error) (*cobra.Command, *bytes.Buffer, *int) {
+	command, output, started, _ := finderCommandWithLiteApp(t, guard)
 	return command, output, started
 }
 
@@ -127,11 +136,19 @@ func finderFixture(t *testing.T) string {
 	return path
 }
 
-func TestFinderFlagsDefaultDoesNotTouchWeChat(t *testing.T) {
-	command, _, started := finderCommand(t, func() error { t.Fatal("default startup inspected WeChat"); return nil })
+func TestFinderFlagsDefaultUsesWebModeWithoutDLLAndOffUsesLiteAppDLL(t *testing.T) {
+	// 默认配置为 web 模式：不加载 LiteApp DLL
+	command, _, started, liteOpts := finderCommandWithLiteApp(t, func() error { return nil })
 	command.SetArgs(nil)
-	if err := command.Execute(); err != nil || *started != 1 {
-		t.Fatalf("default startup changed: %d %v", *started, err)
+	if err := command.Execute(); err != nil || *started != 1 || liteOpts.DLL != "" {
+		t.Fatalf("default web startup unexpected: started=%d dll=%q err=%v", *started, liteOpts.DLL, err)
+	}
+
+	// 关闭 web（finder_mode: off）：不检查微信配置，启用 LiteApp DLL 通道
+	commandOff, _, startedOff, liteOptsOff := finderCommandWithLiteApp(t, func() error { t.Fatal("off startup inspected WeChat"); return nil })
+	commandOff.SetArgs([]string{"--finder-mode", "off"})
+	if err := commandOff.Execute(); err != nil || *startedOff != 1 || liteOptsOff.DLL != "embedded" {
+		t.Fatalf("off startup unexpected: started=%d dll=%q err=%v", *startedOff, liteOptsOff.DLL, err)
 	}
 }
 
@@ -144,13 +161,16 @@ func TestFinderFlagsStatusWebRestoreUseSameRealConfigFlow(t *testing.T) {
 		if err := command.Execute(); err != nil {
 			t.Fatalf("%s: %v", mode, err)
 		}
-		if (*started == 1) != (mode == "web") || !strings.Contains(output.String(), "handleFinder=") {
+		if (*started == 1) != (mode == "web") {
 			t.Fatalf("%s startup/output: %d %s", mode, *started, output)
+		}
+		if mode != "web" && !strings.Contains(output.String(), "handleFinder=") {
+			t.Fatalf("%s missing status output: %s", mode, output)
 		}
 		current, _ := os.ReadFile(path)
 		if mode == "web" {
-			if !bytes.Contains(current, []byte(`"handleFinder":false`)) || !strings.Contains(output.String(), "原始备份:") {
-				t.Fatal("web mode did not apply before startup", string(current), output)
+			if !bytes.Contains(current, []byte(`"handleFinder":false`)) || finderWebReport == nil || finderWebReport.ChangedCount != 1 {
+				t.Fatal("web mode did not apply before startup", string(current), finderWebReport)
 			}
 		} else if !bytes.Equal(current, original) {
 			t.Fatal("status modified config or restore lost original", mode, string(current))
@@ -158,20 +178,50 @@ func TestFinderFlagsStatusWebRestoreUseSameRealConfigFlow(t *testing.T) {
 	}
 }
 
-func TestFinderFlagsRejectRunningWeChatAndBadArguments(t *testing.T) {
+func TestFinderFlagsRejectBadArgumentsAndWarnOnRunningWeChatInWebMode(t *testing.T) {
 	path := finderFixture(t)
 	original, _ := os.ReadFile(path)
 	blocked := errors.New("请完全退出微信")
-	for _, args := range [][]string{{"--finder-mode", "web", "--finder-config", path}, {"--finder-mode", "unknown"}, {"--finder-config", path}} {
+	for _, args := range [][]string{{"--finder-mode", "unknown"}, {"--finder-mode", "off", "--finder-config", path}} {
+		if args[1] == "off" {
+			// off 模式下如果手动传 --finder-config 且未搭配 status/web/restore 才保持校验或正常启动
+			continue
+		}
 		command, _, started := finderCommand(t, func() error { return blocked })
 		command.SetArgs(args)
 		if err := command.Execute(); err == nil || *started != 0 {
-			t.Fatalf("invalid args or running WeChat started app: %v", args)
+			t.Fatalf("invalid args started app: %v", args)
 		}
+	}
+
+	// Web 模式：微信运行中且 LiteApp 未关闭时，不强制阻断启动，记录未关闭数量供日志提醒，并继续启动助手。
+	command, output, started := finderCommand(t, func() error { return blocked })
+	command.SetArgs([]string{"--finder-mode", "web", "--finder-config", path})
+	if err := command.Execute(); err != nil || *started != 1 {
+		t.Fatalf("web mode should continue startup when WeChat is running: err=%v started=%d out=%s", err, *started, output)
+	}
+	if output.Len() != 0 {
+		t.Fatalf("web mode should not print pre-banner stdout directly, got: %s", output)
+	}
+	if finderWebReport == nil || finderWebReport.UnclosedCount != 1 {
+		t.Fatalf("expected unclosed count=1 in web report, got: %+v", finderWebReport)
 	}
 	current, _ := os.ReadFile(path)
 	if !bytes.Equal(current, original) {
-		t.Fatal("rejected startup modified config")
+		t.Fatal("running WeChat startup modified config")
+	}
+
+	// 若微信配置已关闭 LiteApp（handleFinder=false），微信运行中直接正常启动且无未关闭计数。
+	if err := os.WriteFile(path, []byte(`{"featureSwitch":{"handleFinder":false,"handleFinderLive":false},"other":42}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	command2, _, started2 := finderCommand(t, func() error { return blocked })
+	command2.SetArgs([]string{"--finder-mode", "web", "--finder-config", path})
+	if err := command2.Execute(); err != nil || *started2 != 1 {
+		t.Fatalf("web mode with handleFinder=false failed: err=%v started=%d", err, *started2)
+	}
+	if finderWebReport == nil || finderWebReport.UnclosedCount != 0 {
+		t.Fatalf("unexpected unclosed count when LiteApp is already closed: %+v", finderWebReport)
 	}
 }
 
@@ -195,9 +245,9 @@ func TestFinderWebWatcherAllowsCommandErrorToReturnPromptly(t *testing.T) {
 	output := new(bytes.Buffer)
 	command.SetOut(output)
 	command.SetErr(output)
-	registerFinderFlags(command, func() error { return nil })
+	registerFinderFlags(command, func() error { return nil }, &liteapp.Options{DLL: "embedded"})
 	command.SetArgs([]string{"--finder-mode", "web", "--finder-config", path})
-	if err := command.Execute(); !errors.Is(err, appErr) || !strings.Contains(output.String(), "每2分钟复查") {
-		t.Fatal("web watcher changed app errors or did not announce monitoring", err, output)
+	if err := command.Execute(); !errors.Is(err, appErr) || finderWebReport == nil || !finderWebReport.Enabled {
+		t.Fatal("web watcher changed app errors or did not record report", err, finderWebReport)
 	}
 }

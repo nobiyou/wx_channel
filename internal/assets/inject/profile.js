@@ -118,7 +118,7 @@ window.__wx_channels_profile_collector = {
         if (window.__wx_batch_download_manager__ && window.__wx_batch_download_manager__.isVisible) {
           if (self.videos.length > 0) {
             var filteredVideos = self.filterLivePictureVideos(self.videos).filter(function (v) {
-              return v && (v.type === 'media' || v.type === 'live_replay');
+              return v && (v.type === 'media' || v.type === 'live_replay' || v.type === 'picture');
             });
             __update_batch_download_ui__(filteredVideos, '赞和收藏 - ' + self.currentLikeTabLabel);
           } else {
@@ -369,9 +369,9 @@ window.__wx_channels_profile_collector = {
             }
           }
 
-          // 显示批量下载UI（包含视频和直播回放，排除正在直播）
+          // 显示批量下载UI（包含视频、直播回放和图文，排除正在直播）
           var filteredVideos = self.filterLivePictureVideos(self.videos).filter(function (v) {
-            return v && (v.type === 'media' || v.type === 'live_replay');
+            return v && (v.type === 'media' || v.type === 'live_replay' || v.type === 'picture');
           });
 
           if (filteredVideos.length === 0) {
@@ -474,18 +474,20 @@ window.__wx_channels_profile_collector = {
       var filteredVideos = this.filterLivePictureVideos(targetVideos);
       var videoCount = filteredVideos.filter(function (v) { return v && v.type === 'media'; }).length;
       var liveReplayCount = filteredVideos.filter(function (v) { return v && v.type === 'live_replay'; }).length;
+      var pictureCount = filteredVideos.filter(function (v) { return v && v.type === 'picture'; }).length;
 
       if (videoCount > 0 && videoCount % 10 === 0 && videoCount !== this._lastTipVideoCount) {
         this._lastTipVideoCount = videoCount;
         var msg = '📊 [Profile] 已采集 ' + videoCount + ' 个视频';
         if (liveReplayCount > 0) msg += ', ' + liveReplayCount + ' 个直播回放';
+        if (pictureCount > 0) msg += ', ' + pictureCount + ' 个图文';
         __wx_log({ msg: msg });
       }
 
-      // 更新UI（使用通用批量下载组件，包含视频和直播回放）
+      // 更新UI（使用通用批量下载组件，包含视频、直播回放和图文）
       if (window.__wx_batch_download_manager__ && window.__wx_batch_download_manager__.isVisible) {
         var filteredVideos = this.filterLivePictureVideos(targetVideos).filter(function (v) {
-          return v && (v.type === 'media' || v.type === 'live_replay');
+          return v && (v.type === 'media' || v.type === 'live_replay' || v.type === 'picture');
         });
         var title = __wx_is_account_like_page__()
           ? ('赞和收藏 - ' + this.currentLikeTabLabel)

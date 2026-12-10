@@ -40,7 +40,7 @@ void observe(HookFrame* args, unsigned kind) {
     } else if (kind == 2) {
         auto raw=variant_string(args->rdx,8<<20);
         if (raw.rfind(callback_prefix,0)==0) emit("{\"kind\":\"page_result\",\"raw\":"+quote(raw)+"}");
-    } else if (!main_thread && read<uintptr_t>(args->rcx-0x50)==base+0xbf53270) {
+    } else if (!main_thread && thread_check_addr && read<uintptr_t>(args->rcx-0x50)==base+thread_check_addr) {
         auto thread=browser_thread();
         if (thread==GetCurrentThreadId()) main_thread=thread;
     }
@@ -62,11 +62,19 @@ static BOOL WINAPI hooked_peek(LPMSG message,HWND window,UINT first,UINT last,UI
 }
 bool install_hooks() {
     if (MH_Initialize()!=MH_OK) return false;
-    void* targets[]={reinterpret_cast<void*>(base+entries[0].offset),reinterpret_cast<void*>(base+entries[1].offset),
-        reinterpret_cast<void*>(base+entries[5].offset),reinterpret_cast<void*>(base+entries[2].offset)};
+    void* targets[]={
+        entries[0].offset ? reinterpret_cast<void*>(base+entries[0].offset) : nullptr,
+        entries[1].offset ? reinterpret_cast<void*>(base+entries[1].offset) : nullptr,
+        entries[5].offset ? reinterpret_cast<void*>(base+entries[5].offset) : nullptr,
+        entries[2].offset ? reinterpret_cast<void*>(base+entries[2].offset) : nullptr
+    };
     void* detours[]={reinterpret_cast<void*>(&wx_hook_0),reinterpret_cast<void*>(&wx_hook_1),reinterpret_cast<void*>(&wx_hook_2),reinterpret_cast<void*>(&wx_hook_3)};
     void** originals[]={&wx_original_0,&wx_original_1,&wx_original_2,&wx_original_3};
-    for (unsigned i=0;i<4;++i) if (MH_CreateHook(targets[i],detours[i],originals[i])!=MH_OK) { MH_Uninitialize(); return false; }
+    if (!targets[0] || !targets[1]) { MH_Uninitialize(); return false; }
+    for (unsigned i=0;i<4;++i) {
+        if (!targets[i]) continue;
+        if (MH_CreateHook(targets[i],detours[i],originals[i])!=MH_OK) { MH_Uninitialize(); return false; }
+    }
     auto peek=GetProcAddress(GetModuleHandleW(L"user32.dll"),"PeekMessageW");
     if (!peek || MH_CreateHook(reinterpret_cast<void*>(peek),reinterpret_cast<void*>(&hooked_peek),reinterpret_cast<void**>(&original_peek))!=MH_OK || MH_EnableHook(MH_ALL_HOOKS)!=MH_OK) {
         MH_Uninitialize(); return false;

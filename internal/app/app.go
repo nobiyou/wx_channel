@@ -25,6 +25,7 @@ import (
 	"wx_channel/internal/cloud"
 	"wx_channel/internal/config"
 	"wx_channel/internal/database"
+	"wx_channel/internal/finderconfig"
 	"wx_channel/internal/handlers"
 	"wx_channel/internal/lifecycle"
 	"wx_channel/internal/liteapp"
@@ -45,9 +46,10 @@ type App struct {
 	Cfg            *config.Config
 	Version        string
 	Port           int
-	CurrentPageURL string
-	LogInitMsg     string
-	LiteAppOptions liteapp.Options
+	CurrentPageURL  string
+	LogInitMsg      string
+	LiteAppOptions  liteapp.Options
+	FinderWebReport *finderconfig.WebReport
 
 	// 管理器
 	FileManager *storage.FileManager
@@ -142,6 +144,60 @@ func (app *App) initDownloadRecords() error {
 	return nil
 }
 
+func (app *App) logFinderWebStartup() {
+	report := app.FinderWebReport
+	if report == nil || !report.Enabled {
+		return
+	}
+	utils.LogFileInfo("设备标识已确认: %s", app.Cfg.MachineID)
+
+	if report.DiscoverErr != nil {
+		utils.LogFileInfo("[微信视频号配置] 发现配置异常: %v", report.DiscoverErr)
+		utils.Info("✓ 网页兼容模式(web)已就绪 (未检测到新版 LiteApp 配置，旧版微信可直接代理使用)")
+		return
+	}
+
+	allResults := report.StatusResults
+	if len(allResults) == 0 {
+		allResults = report.Results
+	} else {
+		// 合并已应用的结果状态，确保日志记录完整
+		merged := make([]finderconfig.Result, 0, len(allResults))
+		appliedByPath := make(map[string]finderconfig.Result, len(report.Results))
+		for _, r := range report.Results {
+			appliedByPath[strings.ToLower(r.Path)] = r
+		}
+		for _, r := range allResults {
+			if applied, ok := appliedByPath[strings.ToLower(r.Path)]; ok {
+				merged = append(merged, applied)
+			} else {
+				merged = append(merged, r)
+			}
+		}
+		allResults = merged
+	}
+
+	for _, r := range allResults {
+		utils.LogFileInfo("[微信视频号配置] %s | handleFinder=%t -> %t | 已修改=%t | 备份=%t (%s)",
+			r.Path, r.Before, r.After, r.Changed, r.HasBackup, r.Backup)
+	}
+
+	if report.UnclosedCount > 0 {
+		utils.Warn("[微信视频号配置] 当前为 web 模式，检测到 %d 份微信配置尚未关闭 LiteApp（handleFinder=true）；请完全退出微信，后台每5秒检测并在退出后自动关闭", report.UnclosedCount)
+		return
+	}
+	if report.ApplyErr != nil {
+		utils.LogFileInfo("[微信视频号配置] 应用配置检查返回: %v", report.ApplyErr)
+		utils.Warn("[微信视频号配置] 检查微信配置时出现提示: %v；助手已继续启动", report.ApplyErr)
+		return
+	}
+	if report.ChangedCount > 0 {
+		utils.Info("✓ 网页兼容模式(web)已就绪 | 已自动关闭 %d 份配置的 LiteApp 接管 (共 %d 份，详情见日志)", report.ChangedCount, len(allResults))
+	} else {
+		utils.Info("✓ 网页兼容模式(web)已就绪 | 已核对 %d 份微信配置 (均已关闭 LiteApp)", len(allResults))
+	}
+}
+
 func (app *App) initOfficialAccountService() error {
 	downloadsDir, err := utils.ResolveDownloadDir(app.Cfg.DownloadsDir)
 	if err != nil {
@@ -216,6 +272,7 @@ func (app *App) Run() {
 			app.LogInitMsg = ""
 		}
 	}
+	app.logFinderWebStartup()
 	if err := app.initOfficialAccountService(); err != nil {
 		utils.HandleError(err, "初始化公众号采集服务")
 	} else {
@@ -606,12 +663,17 @@ func (app *App) startWebSocketServer(wsPort int) {
 		})
 	})
 
+	addr := fmt.Sprintf(":%d", wsPort)
+	if app.Cfg != nil && app.Cfg.LoopbackOnly {
+		addr = fmt.Sprintf("127.0.0.1:%d", wsPort)
+	}
+
 	server := &http.Server{
-		Addr:    fmt.Sprintf(":%d", wsPort),
+		Addr:    addr,
 		Handler: mux,
 	}
 
-	utils.Info("🔌 WebSocket服务已启动，端口: %d", wsPort)
+	utils.Info("🔌 WebSocket/API 服务已启动，地址: %s", addr)
 	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		utils.Warn("WebSocket服务启动失败: %v", err)
 	}

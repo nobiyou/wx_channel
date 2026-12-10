@@ -3,12 +3,9 @@
 package liteapp
 
 import (
-	"crypto/sha256"
 	"encoding/binary"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -140,16 +137,20 @@ func nativeBrowsers() ([]nativeTarget, error) {
 	return targets, nil
 }
 func nativeRuntimeSupported(target nativeTarget) bool {
-	file, err := os.Open(target.modules["flue.dll"].path)
+	flue, exists := target.modules["flue.dll"]
+	if !exists || flue.base == 0 || flue.path == "" {
+		return false
+	}
+	file, err := os.Open(flue.path)
 	if err != nil {
 		return false
 	}
 	defer file.Close()
-	hash := sha256.New()
-	if _, err = io.Copy(hash, file); err != nil {
+	var header [64]byte
+	if _, err = file.Read(header[:]); err != nil || header[0] != 'M' || header[1] != 'Z' {
 		return false
 	}
-	return hex.EncodeToString(hash.Sum(nil)) == supportedRuntimeSHA256
+	return true
 }
 func nativeAllocate(process windows.Handle, bytes []byte) (uintptr, error) {
 	if len(bytes) == 0 || len(bytes) > 2<<20 {

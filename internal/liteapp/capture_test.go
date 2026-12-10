@@ -47,9 +47,9 @@ func TestDecodeNativeResponseUsesPreciseDurationForFilenameTemplate(t *testing.T
 	}
 }
 
-func TestDecodeNativeResponseRejectsNonVideoAndInvalidMedia(t *testing.T) {
+func TestDecodeNativeResponseRejectsUnsupportedAndInvalidMedia(t *testing.T) {
 	for _, body := range []string{
-		strings.Replace(feedResponse, `"media_type":4`, `"media_type":2`, 1),
+		strings.Replace(feedResponse, `"media_type":4`, `"media_type":9`, 1),
 		strings.Replace(feedResponse, "https://example.com/video?x=1", "file:///C:/private", 1),
 		`{"object":{"id":"x","object_desc":{"media_type":4,"media":[]}}}`,
 	} {
@@ -60,6 +60,41 @@ func TestDecodeNativeResponseRejectsNonVideoAndInvalidMedia(t *testing.T) {
 	}
 	if _, err := DecodeResponse(`{"bad":`, time.Now()); err == nil {
 		t.Fatal("malformed response accepted")
+	}
+}
+
+func TestDecodeNativeResponseExtractsPictureAndFollowPostMusic(t *testing.T) {
+	raw := `{
+		"object": {
+			"id": "15072504235561392284",
+			"contact": {"nickname": "小橙子听书", "username": "u_pic"},
+			"objectDesc": {
+				"mediaType": 2,
+				"description": "你知道过日子9条不能犯的人生大忌吗?",
+				"media": [
+					{"url": "https://finder.example/p1", "thumbUrl": "https://finder.example/t1", "width": 1152, "height": 2048},
+					{"url": "https://finder.example/p2", "thumbUrl": "https://finder.example/t2", "width": 1150, "height": 2048}
+				],
+				"followPostInfo": {
+					"musicInfo": {
+						"name": "时光书屋62的背景声音",
+						"artist": "时光书屋62",
+						"mediaStreamingUrl": "https://finder.example/audio.mp3"
+					}
+				}
+			}
+		}
+	}`
+	records, err := DecodeResponse(raw, time.Now())
+	if err != nil || len(records) != 1 {
+		t.Fatalf("decode picture failed: count=%d err=%v", len(records), err)
+	}
+	rec := records[0]
+	if rec.MediaType != 2 || len(rec.PictureURLs) != 2 {
+		t.Fatalf("unexpected picture metadata: mediaType=%d pictures=%v", rec.MediaType, rec.PictureURLs)
+	}
+	if rec.MusicName != "时光书屋62的背景声音" || rec.MusicSinger != "时光书屋62" || rec.MusicURL != "https://finder.example/audio.mp3" {
+		t.Fatalf("unexpected music metadata: name=%q singer=%q url=%q", rec.MusicName, rec.MusicSinger, rec.MusicURL)
 	}
 }
 
@@ -92,6 +127,175 @@ func TestNativeResponseStoreDeduplicatesAndFeedsExistingBrowseRepository(t *test
 	r, err = repo.GetByID(r.ID)
 	if err != nil || r.DecryptKey != "18446744073709551613" || !r.BrowseTime.Equal(firstCapture) {
 		t.Fatal("refresh did not retain capture time and latest download key")
+	}
+}
+
+const testLiteAppHomeURL = "https://liteapp.weixin.qq.com/a/finder/wxalite28e098851253e34f4777f7ca024236fd/pages/lite/home"
+
+func TestNativeResponseStoreTwoStageRecordActive(t *testing.T) {
+	if err := database.Initialize(&database.Config{DBPath: filepath.Join(t.TempDir(), "test.db")}); err != nil {
+		t.Fatalf("init db: %v", err)
+	}
+	t.Cleanup(func() { database.Close() })
+
+	store := NewStore()
+	repo := database.NewBrowseHistoryRepository()
+
+	// 推荐页/Feed流多视频批量响应：仅缓存，不直接写入数据库（避免把未观看的预加载视频计入浏览历史）
+	multiFeed := "{\"data\":{\"object\":[" +
+		"{\"id\":1001,\"contact\":{\"nickname\":\"作者\",\"username\":\"u1\"},\"object_desc\":{\"media_type\":4,\"description\":\"v1\",\"media\":[{\"url\":\"https://example.com/1\",\"video_play_len\":10,\"file_size\":100,\"width\":720,\"height\":1280}]}}," +
+		"{\"id\":1002,\"contact\":{\"nickname\":\"作者\",\"username\":\"u1\"},\"object_desc\":{\"media_type\":4,\"description\":\"v2\",\"media\":[{\"url\":\"https://example.com/2\",\"video_play_len\":10,\"file_size\":100,\"width\":720,\"height\":1280}]}}" +
+		"]}}"
+	count, err := store.Accept(multiFeed, time.Now())
+	if err != nil {
+		t.Fatalf("accept multi feed: %v", err)
+	}
+	if count != 0 {
+		t.Fatalf("multi feed should be cached without immediate DB write, got count=%d", count)
+	}
+
+	total, err := repo.Count()
+	if err != nil || total != 0 {
+		t.Fatalf("unwatched preloaded videos must not be in database, got count=%d err=%v", total, err)
+	}
+
+	// 用户真正观看视频 1001（页面 active === true 上报 page_activity）
+	rec1, isNew, err := store.RecordActive(pageActivity{RecordID: "1001", SourceURL: testLiteAppHomeURL}, time.Now())
+	if err != nil || rec1 == nil || !isNew {
+		t.Fatalf("record active video 1001 failed: rec=%v isNew=%v err=%v", rec1, isNew, err)
+	}
+	total, err = repo.Count()
+	if err != nil || total != 1 {
+		t.Fatalf("watched video must be saved into database, got count=%d", total)
+	}
+	r1, err := repo.GetByID("1001")
+	if err != nil || r1 == nil || r1.Title != "v1" || r1.VideoURL != "https://example.com/1" {
+		t.Fatalf("video 1001 metadata mismatch: %+v", r1)
+	}
+	// 视频 1002 用户尚未观看，绝对不能出现在数据库中
+	r2, _ := repo.GetByID("1002")
+	if r2 != nil {
+		t.Fatalf("unwatched video 1002 should NOT be in database")
+	}
+
+	// 用户滑动到视频 1002 观看
+	rec2, isNew2, err := store.RecordActive(pageActivity{RecordID: "1002", SourceURL: testLiteAppHomeURL}, time.Now())
+	if err != nil || rec2 == nil || !isNew2 {
+		t.Fatalf("record active video 1002 failed: rec=%v isNew=%v err=%v", rec2, isNew2, err)
+	}
+	total, err = repo.Count()
+	if err != nil || total != 2 {
+		t.Fatalf("watched video 1002 should be saved into database, got count=%d", total)
+	}
+
+	// 用户又滑回视频 1001：更新已有记录，isNew 应为 false，且总数不变
+	rec1Again, isNew1Again, err := store.RecordActive(pageActivity{RecordID: "1001", SourceURL: testLiteAppHomeURL}, time.Now())
+	if err != nil || rec1Again == nil || isNew1Again {
+		t.Fatalf("re-watching video 1001 should update not duplicate: isNew=%v err=%v", isNew1Again, err)
+	}
+	total, _ = repo.Count()
+	if total != 2 {
+		t.Fatalf("re-watching must not increase database count, got count=%d", total)
+	}
+
+	// 页面快照回退支持：如果视频未经过预加载缓存，通过 pageActivity.Raw 解析入库
+	snapshotRaw := "{\"id\":\"2001\",\"contact\":{\"nickname\":\"作者2\",\"username\":\"u2\"},\"objectDesc\":{\"mediaType\":4,\"description\":\"v_snapshot\",\"media\":[{\"url\":\"https://example.com/snap\",\"videoPlayLen\":15,\"fileSize\":200,\"width\":1080,\"height\":1920}]}}"
+	recSnap, isNewSnap, err := store.RecordActive(pageActivity{RecordID: "2001", Raw: snapshotRaw, SourceURL: testLiteAppHomeURL}, time.Now())
+	if err != nil || recSnap == nil || !isNewSnap {
+		t.Fatalf("record active from snapshot raw failed: rec=%v isNew=%v err=%v", recSnap, isNewSnap, err)
+	}
+	total, _ = repo.Count()
+	if total != 3 {
+		t.Fatalf("snapshot raw record should be added, got count=%d", total)
+	}
+
+	// 个人主页（finderUserPage / objectList）响应应该被过滤，不应作为浏览记录
+	userPageFeed := "{\"continueFlag\":1,\"finderUserPage\":1,\"data\":{\"objectList\":[{\"id\":1004,\"contact\":{\"nickname\":\"作者\",\"username\":\"u1\"},\"object_desc\":{\"media_type\":4,\"description\":\"v4\",\"media\":[{\"url\":\"https://example.com/4\",\"video_play_len\":10,\"file_size\":100,\"width\":720,\"height\":1280}]}}]}}"
+	count, err = store.Accept(userPageFeed, time.Now())
+	if err != nil {
+		t.Fatalf("accept user page: %v", err)
+	}
+	if count != 0 {
+		t.Fatalf("user page feed should be ignored, got count=%d", count)
+	}
+
+	// 搜索结果列表（finderSearch / objectList）响应也应该被过滤
+	searchFeed := "{\"finderSearch\":1,\"data\":{\"objectList\":[{\"id\":1005,\"contact\":{\"nickname\":\"作者\",\"username\":\"u1\"},\"object_desc\":{\"media_type\":4,\"description\":\"v5\",\"media\":[{\"url\":\"https://example.com/5\",\"video_play_len\":10,\"file_size\":100,\"width\":720,\"height\":1280}]}}]}}"
+	count, err = store.Accept(searchFeed, time.Now())
+	if err != nil {
+		t.Fatalf("accept search feed: %v", err)
+	}
+	if count != 0 {
+		t.Fatalf("search feed should be ignored, got count=%d", count)
+	}
+
+	// 详情页单视频直达流正常记录
+	count, err = store.Accept(feedResponse, time.Now())
+	if err != nil {
+		t.Fatalf("accept normal feed: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("normal single feed should be accepted, got count=%d", count)
+	}
+}
+
+func TestBridgeRecordsActiveVideoViaPageActivity(t *testing.T) {
+	if err := database.Initialize(&database.Config{DBPath: filepath.Join(t.TempDir(), "bridge_test.db")}); err != nil {
+		t.Fatalf("init db: %v", err)
+	}
+	t.Cleanup(func() { database.Close() })
+
+	store := NewStore()
+	bridge := New(Options{}, store.Accept)
+	bridge.SetActivityRecorder(store.RecordActive)
+
+	multiFeed := "{\"data\":{\"object\":[" +
+		"{\"id\":3001,\"contact\":{\"nickname\":\"作者\",\"username\":\"u1\"},\"object_desc\":{\"media_type\":4,\"description\":\"v1\",\"media\":[{\"url\":\"https://example.com/1\",\"video_play_len\":10,\"file_size\":100,\"width\":720,\"height\":1280}]}}," +
+		"{\"id\":3002,\"contact\":{\"nickname\":\"作者\",\"username\":\"u1\"},\"object_desc\":{\"media_type\":4,\"description\":\"v2\",\"media\":[{\"url\":\"https://example.com/2\",\"video_play_len\":10,\"file_size\":100,\"width\":720,\"height\":1280}]}}" +
+		"]}}"
+
+	// 收到网络批量响应
+	respEvent, _ := json.Marshal(map[string]any{
+		"kind":        "response",
+		"raw":         multiFeed,
+		"observed_at": time.Now().UTC().Format(time.RFC3339Nano),
+	})
+	if err := bridge.consumeEvent(respEvent); err != nil {
+		t.Fatalf("consume response event failed: %v", err)
+	}
+
+	// Responses 增加，但 Records 不增加（因为是批量预加载流）
+	status := bridge.Snapshot()
+	if status.Responses != 1 || status.Records != 0 {
+		t.Fatalf("status after multi feed response: responses=%d records=%d", status.Responses, status.Records)
+	}
+
+	// 收到页面播放上报事件 3001
+	activityEvent, _ := json.Marshal(map[string]any{
+		"kind": "page_activity",
+		"activity": map[string]any{
+			"record_id":  "3001",
+			"title":      "v1",
+			"author":     "作者",
+			"source_url": testLiteAppHomeURL,
+		},
+	})
+	if err := bridge.consumeEvent(activityEvent); err != nil {
+		t.Fatalf("consume page_activity failed: %v", err)
+	}
+
+	status = bridge.Snapshot()
+	if status.Records != 1 {
+		t.Fatalf("status after playing 3001: records=%d, want 1", status.Records)
+	}
+
+	// 再次上报 3001（用户仍在看或滑回），Records 计数不应重复增加
+	if err := bridge.consumeEvent(activityEvent); err != nil {
+		t.Fatalf("consume repeated page_activity failed: %v", err)
+	}
+	status = bridge.Snapshot()
+	if status.Records != 1 {
+		t.Fatalf("status after repeated 3001: records=%d, want 1", status.Records)
 	}
 }
 

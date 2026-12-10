@@ -25,6 +25,7 @@
     streamUrl: '',
     onlineCount: 0,
     likeCount: 0,
+    recommendCount: 0,
     viewerCount: 0,
     heat: 0,
     shareCount: 0,
@@ -32,6 +33,7 @@
     accumulatedLikes: 0,
     goodsList: [],
     button: null,
+    copyButton: null,
     statusNode: null,
     statusText: '',
     downloading: false,
@@ -304,6 +306,7 @@
       viewerCount: 0,
       heat: 0,
       likeCount: 0,
+      recommendCount: 0,
       shareCount: 0,
       productCount: 0
     };
@@ -380,12 +383,23 @@
           }
         }
 
+        // Recommend button: aria-label / title / class / text contains 推荐 / recommend
+        if (/推荐|recommend/i.test(aria) || /推荐/i.test(btnText)) {
+          var rcMatch = btnText.match(/([\d.]+)\s*([万wW亿]?)/);
+          if (rcMatch) {
+            var rcNum = parseCountNumber(rcMatch[1] + (rcMatch[2] || ''));
+            if (rcNum > 0) result.recommendCount = rcNum;
+          }
+        }
+
         // Like button: aria-label / title / class / text contains 点赞 / 赞 / like / 喝彩
         if (/点赞|赞|like|喝彩/i.test(aria) || /点赞|赞|喝彩/i.test(btnText)) {
-          var lkMatch = btnText.match(/([\d.]+)\s*([万wW亿]?)/);
-          if (lkMatch) {
-            var lkNum = parseCountNumber(lkMatch[1] + (lkMatch[2] || ''));
-            if (lkNum > 0 && lkNum > result.likeCount) result.likeCount = lkNum;
+          if (!/推荐|recommend/i.test(aria) && !/推荐/i.test(btnText)) {
+            var lkMatch = btnText.match(/([\d.]+)\s*([万wW亿]?)/);
+            if (lkMatch) {
+              var lkNum = parseCountNumber(lkMatch[1] + (lkMatch[2] || ''));
+              if (lkNum > 0 && lkNum > result.likeCount) result.likeCount = lkNum;
+            }
           }
         }
 
@@ -401,11 +415,31 @@
 
       // Pass B: Positional toolbar inspection (strictly in bottom-right toolbar area)
       // Used when classes/aria are minified or absent
+      function getSemantics(el) {
+        if (!el) return '';
+        var s = '';
+        var cur = el;
+        for (var d = 0; d < 4 && cur && cur !== document.body; d++) {
+          var a = (typeof cur.getAttribute === 'function' ? (cur.getAttribute('aria-label') || cur.getAttribute('title') || '') : (cur.title || '')) + ' ' + (cur.className || '') + ' ' + (cur.id || '');
+          s += ' ' + a;
+          cur = cur.parentElement;
+        }
+        if (el.children) {
+          for (var i = 0; i < el.children.length; i++) {
+            var ch = el.children[i];
+            var ca = (typeof ch.getAttribute === 'function' ? (ch.getAttribute('aria-label') || ch.getAttribute('title') || '') : (ch.title || '')) + ' ' + (ch.className || '') + ' ' + (ch.id || '');
+            s += ' ' + ca;
+          }
+        }
+        return s;
+      }
+
       function scanCandidateToolbarItems(nodes) {
         var items = [];
+        if (!nodes) return items;
         for (var i = 0; i < nodes.length; i++) {
           var ab = nodes[i];
-          if (ab.children && ab.children.length > 2) continue; // leaf or simple wrapper
+          if (!ab) continue;
           var rect = ab.getBoundingClientRect ? ab.getBoundingClientRect() : null;
           if (!rect) continue;
           // Must be in bottom-right area: bottom 200px or rect.bottom near window bottom, right 35% of screen
@@ -414,16 +448,36 @@
               rect.width > 0 && rect.width < 150 &&
               rect.height > 0 && rect.height < 150) {
             var itemTxt = (ab.textContent || '').trim();
-            if (/聊一聊|发送|关注|下载|更多/.test(itemTxt)) continue;
+            if (!itemTxt || itemTxt.length > 25) continue;
+            if (/聊一聊|发送|关注|下载|更多|清晰度|倍速|弹幕|全屏|静音/.test(itemTxt)) continue;
+
+            // Skip parent containers if they have child elements with their own text (to avoid concatenating multiple buttons)
+            var hasTextChild = false;
+            if (ab.children && ab.children.length > 0) {
+              for (var c = 0; c < ab.children.length; c++) {
+                var cChild = ab.children[c];
+                var cTag = (cChild.tagName || '').toLowerCase();
+                if (cTag === 'svg' || cTag === 'canvas' || cTag === 'img') continue;
+                if ((cChild.textContent || '').trim().length > 0) {
+                  hasTextChild = true;
+                  break;
+                }
+              }
+            }
+            if (hasTextChild) continue;
+
             var numM = itemTxt.match(/(?:^|[^\d.])([\d.]+)\s*([万wW亿]?)\+?$/);
             if (numM) {
               var val = parseCountNumber(numM[1] + (numM[2] || ''));
               if (val > 0) {
                 var dup = false;
                 for (var t = 0; t < items.length; t++) {
-                  if (Math.abs(items[t].left - rect.left) < 22) {
+                  if (Math.abs(items[t].left - rect.left) < 25) {
                     dup = true;
-                    if (val > items[t].num) items[t].num = val;
+                    if (val > items[t].num) {
+                      items[t].num = val;
+                      items[t].el = ab;
+                    }
                     break;
                   }
                 }
@@ -441,34 +495,103 @@
         return items;
       }
 
-      var toolbarItems = scanCandidateToolbarItems(actionButtons);
-      if (toolbarItems.length === 0) {
-        var fallbackLeaves = document.querySelectorAll('div, span, p, button, a');
-        toolbarItems = scanCandidateToolbarItems(fallbackLeaves);
+      var candidateNodes = document.querySelectorAll('button, [role="button"], span, div, p, a');
+      var toolbarItems = scanCandidateToolbarItems(candidateNodes);
+      if (toolbarItems.length === 0 && actionButtons && actionButtons.length > 0) {
+        toolbarItems = scanCandidateToolbarItems(actionButtons);
       }
 
       if (toolbarItems.length > 0) {
         toolbarItems.sort(function (x, y) { return x.left - y.left; });
+
+        for (var t = 0; t < toolbarItems.length; t++) {
+          var it = toolbarItems[t];
+          var sem = getSemantics(it.el);
+          if (/商品|橱窗|带货|购物车|shop|goods|product|bag|cart|store/i.test(sem)) {
+            it.role = 'product';
+          } else if (/推荐|recommend|thumb/i.test(sem)) {
+            it.role = 'recommend';
+          } else if (/分享|share|转发/i.test(sem)) {
+            it.role = 'share';
+          } else if (/点赞|赞|like|喝彩|heart/i.test(sem)) {
+            it.role = 'like';
+          } else {
+            it.role = '';
+          }
+        }
 
         // The rightmost button in WeChat Channels Live is ALWAYS the primary like button!
         var rightmost = toolbarItems[toolbarItems.length - 1];
         if (rightmost.num > result.likeCount) {
           result.likeCount = rightmost.num;
         }
+        rightmost.assigned = true;
 
-        // Share button and product button layout in bottom-right toolbar:
-        if (!result.shareCount) {
-          if (toolbarItems.length >= 4) {
-            if (!result.productCount) result.productCount = toolbarItems[0].num;
+        // Assign explicitly tagged buttons
+        for (var ti = 0; ti < toolbarItems.length; ti++) {
+          var item = toolbarItems[ti];
+          if (item.assigned) continue;
+          if (item.role === 'product' && !result.productCount) {
+            result.productCount = item.num;
+            item.assigned = true;
+          } else if (item.role === 'recommend' && !result.recommendCount) {
+            result.recommendCount = item.num;
+            item.assigned = true;
+          } else if (item.role === 'share' && !result.shareCount) {
+            result.shareCount = item.num;
+            item.assigned = true;
+          }
+        }
+
+        // Positional layout fallback for unassigned buttons
+        if (toolbarItems.length >= 4) {
+          if (!toolbarItems[0].assigned && !result.productCount) {
+            result.productCount = toolbarItems[0].num;
+            toolbarItems[0].assigned = true;
+          }
+          if (!toolbarItems[1].assigned && !result.shareCount) {
             result.shareCount = toolbarItems[1].num;
-          } else if (toolbarItems.length === 3) {
-            if (result.productCount && result.productCount === toolbarItems[0].num) {
-              result.shareCount = toolbarItems[1].num;
-            } else {
-              result.shareCount = toolbarItems[0].num;
+            toolbarItems[1].assigned = true;
+          }
+          if (!toolbarItems[2].assigned && !result.recommendCount) {
+            result.recommendCount = toolbarItems[2].num;
+            toolbarItems[2].assigned = true;
+          }
+        } else if (toolbarItems.length === 3) {
+          // Standard WeChat Channels Live toolbar: [Product/Bag, Recommend, Like]
+          var hasGoods = (state.goodsList && state.goodsList.length > 0) || (state.productCount > 0) || (result.productCount > 0) || toolbarItems[0].role === 'product';
+          if (hasGoods) {
+            if (!toolbarItems[0].assigned && !result.productCount) {
+              result.productCount = toolbarItems[0].num;
+              toolbarItems[0].assigned = true;
             }
-          } else if (toolbarItems.length === 2) {
-            result.shareCount = toolbarItems[0].num;
+            if (!toolbarItems[1].assigned && !result.recommendCount) {
+              result.recommendCount = toolbarItems[1].num;
+              toolbarItems[1].assigned = true;
+            }
+          } else {
+            // Non-goods stream with 3 buttons: [Share, Recommend, Like]
+            if (!toolbarItems[0].assigned && !result.shareCount) {
+              result.shareCount = toolbarItems[0].num;
+              toolbarItems[0].assigned = true;
+            }
+            if (!toolbarItems[1].assigned && !result.recommendCount) {
+              result.recommendCount = toolbarItems[1].num;
+              toolbarItems[1].assigned = true;
+            }
+          }
+        } else if (toolbarItems.length === 2) {
+          var first = toolbarItems[0];
+          if (!first.assigned) {
+            if (first.role === 'product' || (state.goodsList && state.goodsList.length > 0)) {
+              if (!result.productCount) result.productCount = first.num;
+            } else if (first.role === 'share') {
+              if (!result.shareCount) result.shareCount = first.num;
+            } else {
+              // In WeChat Channels Live, thumbs up 👍 is 推荐 (Recommend)
+              if (!result.recommendCount) result.recommendCount = first.num;
+            }
+            first.assigned = true;
           }
         }
       }
@@ -511,6 +634,7 @@
     state.accumulatedLikes = 0;
     state.onlineCount = 0;
     state.likeCount = 0;
+    state.recommendCount = 0;
     state.viewerCount = 0;
     state.heat = 0;
     state.shareCount = 0;
@@ -519,6 +643,7 @@
     interactionMessages = [];
     interactionSeenMsgIds = Object.create(null);
     pendingSyncMessages = [];
+    lastApiMsgTime = 0;
     state.detailsLogged = false;
     state.downloading = false;
     state.downloadId = '';
@@ -625,6 +750,40 @@
     state.statusNode.style.color = error ? '#ffb4b4' : 'inherit';
   }
 
+  function copyText(value) {
+    if (!value) return Promise.reject(new Error('没有可复制的内容'));
+    var nav = typeof navigator !== 'undefined' ? navigator : null;
+    if (nav && nav.clipboard && typeof nav.clipboard.writeText === 'function') {
+      return nav.clipboard.writeText(value).catch(function () {
+        return copyWithSelection(value);
+      });
+    }
+    return copyWithSelection(value);
+  }
+
+  function copyWithSelection(value) {
+    return new Promise(function (resolve, reject) {
+      if (typeof document === 'undefined') return reject(new Error('no document'));
+      var textarea = document.createElement('textarea');
+      textarea.value = value;
+      textarea.setAttribute('readonly', '');
+      textarea.style.cssText = 'position:fixed;left:-9999px;top:-9999px;opacity:0;z-index:-1;';
+      document.body.appendChild(textarea);
+      var copied = false;
+      try {
+        textarea.focus();
+        textarea.select();
+        textarea.setSelectionRange(0, textarea.value.length);
+        copied = document.execCommand('copy') !== false;
+      } catch (e) {
+        copied = false;
+      }
+      if (textarea.parentNode) textarea.parentNode.removeChild(textarea);
+      if (copied) resolve();
+      else reject(new Error('复制失败'));
+    });
+  }
+
   function getButtonContainer() {
     var selectors = ['.host__info .extra', '[class*="host__info"] .extra'];
     for (var i = 0; i < selectors.length; i++) {
@@ -644,7 +803,7 @@
     button.textContent = '等待直播流';
     button.style.cssText = [
       'display:inline-flex', 'align-items:center', 'justify-content:center',
-      'height:32px', 'min-width:92px', 'margin-right:12px', 'padding:0 12px',
+      'height:32px', 'min-width:92px', 'margin-right:8px', 'padding:0 12px',
       'border:1px solid rgba(255,255,255,.34)', 'border-radius:6px',
       'background:rgba(0,0,0,.18)', 'color:inherit', 'font-size:13px',
       'line-height:30px', 'position:relative', 'z-index:2147483647',
@@ -664,10 +823,59 @@
       }
       return startDownload();
     });
+
+    var copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.id = '__wx_channels_live_copy_button__';
+    copyBtn.title = '复制当前直播流CDN地址';
+    copyBtn.setAttribute('aria-label', '复制直播CDN地址');
+    copyBtn.textContent = '复制直播CDN';
+    copyBtn.style.cssText = [
+      'display:inline-flex', 'align-items:center', 'justify-content:center',
+      'height:32px', 'min-width:92px', 'margin-right:12px', 'padding:0 12px',
+      'border:1px solid rgba(255,255,255,.34)', 'border-radius:6px',
+      'background:rgba(0,0,0,.18)', 'color:inherit', 'font-size:13px',
+      'line-height:30px', 'position:relative', 'z-index:2147483647',
+      'pointer-events:auto', 'cursor:default', 'opacity:.55', 'user-select:none',
+      'touch-action:manipulation', 'transition:all .2s'
+    ].join(';');
+    copyBtn.addEventListener('pointerdown', consumePointerEvent, true);
+    copyBtn.addEventListener('mousedown', consumePointerEvent, true);
+    copyBtn.addEventListener('pointerup', consumePointerEvent, true);
+    copyBtn.addEventListener('mouseup', consumePointerEvent, true);
+    copyBtn.addEventListener('click', function (event) {
+      consumePointerEvent(event);
+      if (!state.streamUrl) {
+        setStatus('尚未捕获到直播CDN地址，请等待直播流就绪', true);
+        log('尚未捕获到直播流CDN地址', 'warn');
+        return Promise.resolve();
+      }
+      return copyText(state.streamUrl).then(function () {
+        copyBtn.textContent = '✅ CDN已复制';
+        copyBtn.style.borderColor = '#07c160';
+        copyBtn.style.color = '#07c160';
+        setStatus('✅ 直播CDN地址已复制到剪贴板', false);
+        log('✅ 直播CDN地址已复制到剪贴板：' + state.streamUrl, 'info');
+        setTimeout(function () {
+          updateCopyButton();
+        }, 2000);
+      }).catch(function (err) {
+        setStatus('❌ 复制直播CDN失败，请手动复制', true);
+        log('❌ 复制直播CDN失败：' + (err ? err.message : ''), 'error');
+      });
+    });
+
     var first = container.children && container.children[0];
-    if (first) container.insertBefore(button, first);
-    else container.appendChild(button);
+    if (first) {
+      container.insertBefore(button, first);
+      container.insertBefore(copyBtn, button.nextSibling);
+    } else {
+      container.appendChild(button);
+      container.appendChild(copyBtn);
+    }
     state.button = button;
+    state.copyButton = copyBtn;
+
     var status = document.createElement('span');
     status.id = '__wx_channels_live_download_status__';
     status.setAttribute('aria-live', 'polite');
@@ -676,23 +884,46 @@
       'text-overflow:ellipsis', 'white-space:nowrap', 'font-size:12px',
       'line-height:30px', 'vertical-align:middle', 'pointer-events:none'
     ].join(';');
-    if (button.nextSibling) container.insertBefore(status, button.nextSibling);
+    if (copyBtn.nextSibling) container.insertBefore(status, copyBtn.nextSibling);
     else container.appendChild(status);
     state.statusNode = status;
     updateButton();
   }
 
-  function updateButton() {
-    if (!state.button) return;
-    if (state.downloading) {
-      setButtonText('停止录制', false);
-    } else if (state.streamUrl) {
-      setButtonText('下载直播', false);
-      state.button.title = state.statusText || '录制当前直播';
+  function updateCopyButton() {
+    if (!state.copyButton) return;
+    if (state.streamUrl) {
+      state.copyButton.textContent = '复制直播CDN';
+      state.copyButton.disabled = false;
+      state.copyButton.style.opacity = '1';
+      state.copyButton.style.cursor = 'pointer';
+      state.copyButton.style.borderColor = 'rgba(255,255,255,.34)';
+      state.copyButton.style.color = 'inherit';
+      state.copyButton.title = '复制直播流CDN地址：' + state.streamUrl;
     } else {
-      setButtonText('等待直播流', true);
-      state.button.title = '等待页面捕获直播流';
+      state.copyButton.textContent = '等待直播CDN';
+      state.copyButton.disabled = true;
+      state.copyButton.style.opacity = '0.55';
+      state.copyButton.style.cursor = 'default';
+      state.copyButton.style.borderColor = 'rgba(255,255,255,.34)';
+      state.copyButton.style.color = 'inherit';
+      state.copyButton.title = '等待页面捕获直播流CDN地址';
     }
+  }
+
+  function updateButton() {
+    if (state.button) {
+      if (state.downloading) {
+        setButtonText('停止录制', false);
+      } else if (state.streamUrl) {
+        setButtonText('下载直播', false);
+        state.button.title = state.statusText || '录制当前直播';
+      } else {
+        setButtonText('等待直播流', true);
+        state.button.title = '等待页面捕获直播流';
+      }
+    }
+    updateCopyButton();
   }
 
   function requestHeaders() {
@@ -837,6 +1068,7 @@
   var interactionSeenMsgIds = Object.create(null);
   var pendingSyncMessages = [];
   var lastSyncTime = 0;
+  var lastApiMsgTime = 0;
 
   function updateLiveStatsFromInfo(data, raw) {
     if (!data && !raw) return;
@@ -899,6 +1131,7 @@
     var r = asObject(raw);
     var rawList = d.msgList || d.messages || d.msg || r.msgList || r.messages || (Array.isArray(data) ? data : (Array.isArray(raw) ? raw : []));
     if (!Array.isArray(rawList)) return;
+    lastApiMsgTime = Date.now();
 
     var added = 0;
     for (var i = 0; i < rawList.length; i++) {
@@ -917,6 +1150,10 @@
 
       if (norm.id && interactionSeenMsgIds[norm.id]) continue;
       if (norm.id) interactionSeenMsgIds[norm.id] = true;
+
+      var sig = norm.type + ':' + norm.nickname + ':' + (norm.content || norm.giftName || '');
+      if (interactionSeenMsgIds[sig]) continue;
+      interactionSeenMsgIds[sig] = true;
 
       interactionMessages.push(norm);
       pendingSyncMessages.push(norm);
@@ -1046,6 +1283,11 @@
   }
 
   function scanDOMLiveMessages() {
+    // When live messages are actively arriving via network API (finderGetLiveMsg),
+    // skip DOM scraping to prevent duplicate messages and corrupted badge nicknames.
+    if (lastApiMsgTime && (Date.now() - lastApiMsgTime < 20000)) {
+      return;
+    }
     if (typeof document === 'undefined' || !document.querySelectorAll) return;
     try {
       var winH = (typeof window !== 'undefined' && window.innerHeight) || 800;
@@ -1099,8 +1341,10 @@
           var cNick = commentMatch[1].trim();
           var cContent = commentMatch[2].trim();
           var cKey = 'dom:comment:' + cNick + ':' + cContent;
-          if (!interactionSeenMsgIds[cKey]) {
+          var sig = 'danmaku:' + cNick + ':' + cContent;
+          if (!interactionSeenMsgIds[cKey] && !interactionSeenMsgIds[sig]) {
             interactionSeenMsgIds[cKey] = true;
+            interactionSeenMsgIds[sig] = true;
             var cNorm = normalizeLiveMessage({
               id: cKey,
               type: 'danmaku',
@@ -1220,6 +1464,9 @@
       state.likeCount = domStats.likeCount;
       state.accumulatedLikes = Math.max(state.accumulatedLikes || 0, state.likeCount);
     }
+    if (domStats.recommendCount > 0) {
+      state.recommendCount = domStats.recommendCount;
+    }
     if (domStats.heat > 0) {
       state.heat = domStats.heat;
     }
@@ -1246,6 +1493,7 @@
       streamUrl: state.streamUrl || '',
       onlineCount: state.onlineCount || 0,
       likeCount: state.likeCount || 0,
+      recommendCount: state.recommendCount || 0,
       viewerCount: state.viewerCount || 0,
       heat: state.heat || 0,
       shareCount: state.shareCount || 0,
@@ -1266,6 +1514,7 @@
     if (state.button) {
       if (typeof state.button.isConnected !== 'boolean' || state.button.isConnected) return;
       state.button = null;
+      state.copyButton = null;
       state.statusNode = null;
     }
     createButton(getButtonContainer());

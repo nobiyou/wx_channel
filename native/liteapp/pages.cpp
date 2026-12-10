@@ -12,7 +12,8 @@ static std::set<uintptr_t> pages;
 static uintptr_t scan_cursor=0;
 static std::string address(uintptr_t value) { std::ostringstream s; s<<"0x"<<std::hex<<value; return s.str(); }
 void scan_pages() {
-    auto owner=read<uintptr_t>(base+0xdc81488);
+    if (!scan_owner_addr || !vtable_page) return;
+    auto owner=read<uintptr_t>(base+scan_owner_addr);
     if (!owner || (owner & 0xfffffffc00000000ull)!=owner) return;
     for (auto it=pages.begin();it!=pages.end();) { if (!valid_page(*it)) it=pages.erase(it); else ++it; }
     auto begin=owner & 0xffffffff00000000ull, end=begin+0x100000000ull;
@@ -30,7 +31,7 @@ void scan_pages() {
                 if (read_memory(cursor,buffer.data(),bytes)) {
                     for (size_t at=0;at+8<=bytes;at+=8) {
                         uintptr_t candidate; std::memcpy(&candidate,buffer.data()+at,8);
-                        if (candidate==base+0xbdcecb0 && pages.size()<32 && valid_page(cursor+at)) pages.insert(cursor+at);
+                        if (candidate==base+vtable_page && pages.size()<32 && valid_page(cursor+at)) pages.insert(cursor+at);
                     }
                 }
                 cursor+=bytes; scanned+=bytes;
@@ -72,7 +73,7 @@ void pump() {
         if (scheduled.empty()) return;
         execution=scheduled.front(); scheduled.pop_front();
     }
-    if (!valid_page(execution->header.page)) {
+    if (!valid_page(execution->header.page) || !entries[3].offset || !entries[4].offset) {
         emit("{\"kind\":\"page_invalid\",\"call\":"+std::to_string(execution->header.call)+"}"); return;
     }
     using Allocate=void*(*)(uint64_t);

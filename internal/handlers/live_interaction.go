@@ -34,9 +34,10 @@ type LiveInteractionSnapshot struct {
 	Title        string                   `json:"title"`
 	Status       string                   `json:"status"` // living, ended, unknown
 	StreamURL    string                   `json:"streamUrl,omitempty"`
-	OnlineCount  int                      `json:"onlineCount"`
-	LikeCount    int                      `json:"likeCount"`
-	ViewerCount  int                      `json:"viewerCount"`
+	OnlineCount    int                      `json:"onlineCount"`
+	LikeCount      int                      `json:"likeCount"`
+	RecommendCount int                      `json:"recommendCount"`
+	ViewerCount    int                      `json:"viewerCount"`
 	Heat         int                      `json:"heat"`
 	ShareCount   int                      `json:"shareCount"`
 	ProductCount int                      `json:"productCount"`
@@ -45,21 +46,32 @@ type LiveInteractionSnapshot struct {
 	UpdatedAt    time.Time                `json:"updatedAt"`
 }
 
+type recentCommentRecord struct {
+	nickname string
+	seenAt   time.Time
+}
+
 var (
 	liveStoreMu       sync.RWMutex
 	liveLatestState   *LiveInteractionSnapshot
 	liveMessageBuffer []LiveMessage
 	liveMessageSeen   = make(map[string]struct{})
+	recentComments    = make(map[string]recentCommentRecord)
+	recentEnters      = make(map[string]time.Time)
+	recentLikes       = make(map[string]time.Time)
+	recentGifts       = make(map[string]time.Time)
+	lastAPIMsgTime    time.Time
 
-	lastStatsMu      sync.Mutex
-	lastStatsLiveID  string
-	lastStatsViewer  int
-	lastStatsLike    int
-	lastStatsHeat    int
-	lastStatsOnline  int
-	lastStatsShare   int
-	lastStatsProduct int
-	lastStatsTime    time.Time
+	lastStatsMu        sync.Mutex
+	lastStatsLiveID    string
+	lastStatsViewer    int
+	lastStatsLike      int
+	lastStatsRecommend int
+	lastStatsHeat      int
+	lastStatsOnline    int
+	lastStatsShare     int
+	lastStatsProduct   int
+	lastStatsTime      time.Time
 )
 
 const maxLiveMessageBufferSize = 5000
@@ -71,11 +83,17 @@ func ResetLiveInteraction() {
 	liveLatestState = nil
 	liveMessageBuffer = nil
 	liveMessageSeen = make(map[string]struct{})
+	recentComments = make(map[string]recentCommentRecord)
+	recentEnters = make(map[string]time.Time)
+	recentLikes = make(map[string]time.Time)
+	recentGifts = make(map[string]time.Time)
+	lastAPIMsgTime = time.Time{}
 
 	lastStatsMu.Lock()
 	lastStatsLiveID = ""
 	lastStatsViewer = 0
 	lastStatsLike = 0
+	lastStatsRecommend = 0
 	lastStatsHeat = 0
 	lastStatsOnline = 0
 	lastStatsShare = 0
@@ -221,6 +239,22 @@ func FormatLiveMessageLog(msg *LiveMessage) string {
 	}
 }
 
+func cleanNickname(nick string) string {
+	nick = strings.TrimSpace(nick)
+	if len(nick) > 0 && (nick[0] == '+' || nick[0] == '*' || nick[0] == '#') {
+		if idx := strings.IndexAny(nick, " \t"); idx >= 0 {
+			nick = strings.TrimSpace(nick[idx+1:])
+		}
+	}
+	if idx := strings.LastIndexAny(nick, " \t"); idx >= 0 {
+		sub := strings.TrimSpace(nick[idx+1:])
+		if len(sub) > 0 {
+			return sub
+		}
+	}
+	return nick
+}
+
 // UpdateLiveInteraction 更新实时直播状态与追加互动消息，并返回本次新增去重后的互动消息
 func UpdateLiveInteraction(snapshot *LiveInteractionSnapshot) []LiveMessage {
 	if snapshot == nil {
@@ -229,8 +263,9 @@ func UpdateLiveInteraction(snapshot *LiveInteractionSnapshot) []LiveMessage {
 	liveStoreMu.Lock()
 	defer liveStoreMu.Unlock()
 
+	now := time.Now()
 	if snapshot.UpdatedAt.IsZero() {
-		snapshot.UpdatedAt = time.Now()
+		snapshot.UpdatedAt = now
 	}
 
 	// 观众视角观看他人直播时，微信响应不包含实时在线人数（仅主播可见），
@@ -246,6 +281,11 @@ func UpdateLiveInteraction(snapshot *LiveInteractionSnapshot) []LiveMessage {
 	if !isSameLive {
 		liveMessageBuffer = make([]LiveMessage, 0, 500)
 		liveMessageSeen = make(map[string]struct{})
+		recentComments = make(map[string]recentCommentRecord)
+		recentEnters = make(map[string]time.Time)
+		recentLikes = make(map[string]time.Time)
+		recentGifts = make(map[string]time.Time)
+		lastAPIMsgTime = time.Time{}
 	} else {
 		// 保留并继承先前已捕获的有效统计与元数据，防止某次同步瞬时空缺覆盖有效值
 		if snapshot.OnlineCount == 0 && liveLatestState.OnlineCount > 0 &&
@@ -255,6 +295,9 @@ func UpdateLiveInteraction(snapshot *LiveInteractionSnapshot) []LiveMessage {
 		}
 		if snapshot.LikeCount == 0 && liveLatestState.LikeCount > 0 {
 			snapshot.LikeCount = liveLatestState.LikeCount
+		}
+		if snapshot.RecommendCount == 0 && liveLatestState.RecommendCount > 0 {
+			snapshot.RecommendCount = liveLatestState.RecommendCount
 		}
 		if snapshot.ViewerCount == 0 && liveLatestState.ViewerCount > 0 {
 			snapshot.ViewerCount = liveLatestState.ViewerCount
@@ -282,6 +325,32 @@ func UpdateLiveInteraction(snapshot *LiveInteractionSnapshot) []LiveMessage {
 		}
 	}
 
+	// 定期清理过期去重索引，防止长直播内存无限增长
+	if len(recentComments) > 3000 {
+		for k, v := range recentComments {
+			if now.Sub(v.seenAt) > 60*time.Second {
+				delete(recentComments, k)
+			}
+		}
+	}
+	if len(recentEnters) > 1000 {
+		for k, t := range recentEnters {
+			if now.Sub(t) > 60*time.Second {
+				delete(recentEnters, k)
+			}
+		}
+	}
+	if len(liveMessageSeen) > 10000 {
+		count := 0
+		for k := range liveMessageSeen {
+			delete(liveMessageSeen, k)
+			count++
+			if count > 5000 {
+				break
+			}
+		}
+	}
+
 	// 记录并去重消息
 	var newMessages []LiveMessage
 	for i := range snapshot.Messages {
@@ -293,9 +362,68 @@ func UpdateLiveInteraction(snapshot *LiveInteractionSnapshot) []LiveMessage {
 		if msgID == "" {
 			msgID = fmt.Sprintf("%s:%s:%s:%s:%d", msg.Type, msg.Nickname, msg.Content, msg.GiftName, msg.Timestamp)
 		}
+
+		// 1. 唯一 ID 重复过滤
 		if _, exists := liveMessageSeen[msgID]; exists {
 			continue
 		}
+
+		// 2. 网络 API 活跃时，忽略 DOM 抓取产生的重复消息
+		isDomMsg := strings.HasPrefix(msgID, "dom:")
+		if !isDomMsg {
+			lastAPIMsgTime = now
+		} else if !lastAPIMsgTime.IsZero() && now.Sub(lastAPIMsgTime) < 20*time.Second {
+			continue
+		}
+
+		// 3. 内容级别与短时间滑动窗口去重（兼容带粉丝团/等级标签的昵称变体）
+		cleanNick := cleanNickname(msg.Nickname)
+		cleanContent := strings.TrimSpace(msg.Content)
+
+		switch msg.Type {
+		case "danmaku", "comment":
+			if cleanContent != "" {
+				if rec, exists := recentComments[cleanContent]; exists && now.Sub(rec.seenAt) < 15*time.Second {
+					if rec.nickname == cleanNick ||
+						strings.HasSuffix(cleanNick, rec.nickname) ||
+						strings.HasSuffix(rec.nickname, cleanNick) ||
+						cleanNickname(rec.nickname) == cleanNick {
+						continue
+					}
+				}
+				recentComments[cleanContent] = recentCommentRecord{
+					nickname: cleanNick,
+					seenAt:   now,
+				}
+			}
+
+		case "enter":
+			if cleanNick != "" && cleanNick != "观众" {
+				if seenTime, exists := recentEnters[cleanNick]; exists && now.Sub(seenTime) < 30*time.Second {
+					continue
+				}
+				recentEnters[cleanNick] = now
+			}
+
+		case "like":
+			if cleanNick != "" {
+				likeKey := fmt.Sprintf("%s:%d", cleanNick, msg.LikeCount)
+				if seenTime, exists := recentLikes[likeKey]; exists && now.Sub(seenTime) < 10*time.Second {
+					continue
+				}
+				recentLikes[likeKey] = now
+			}
+
+		case "gift":
+			if cleanNick != "" && (msg.GiftName != "" || cleanContent != "") {
+				giftKey := fmt.Sprintf("%s:%s:%d", cleanNick, msg.GiftName, msg.GiftCount)
+				if seenTime, exists := recentGifts[giftKey]; exists && now.Sub(seenTime) < 5*time.Second {
+					continue
+				}
+				recentGifts[giftKey] = now
+			}
+		}
+
 		liveMessageSeen[msgID] = struct{}{}
 		liveMessageBuffer = append(liveMessageBuffer, *msg)
 		newMessages = append(newMessages, *msg)
@@ -380,6 +508,7 @@ func (h *UploadHandler) HandleLiveInteraction(conn *SunnyNet.HttpConn) bool {
 		shouldLogStats := lastStatsLiveID != snapshot.LiveID ||
 			lastStatsViewer != snapshot.ViewerCount ||
 			lastStatsLike != snapshot.LikeCount ||
+			lastStatsRecommend != snapshot.RecommendCount ||
 			lastStatsHeat != snapshot.Heat ||
 			lastStatsOnline != snapshot.OnlineCount ||
 			lastStatsShare != snapshot.ShareCount ||
@@ -390,6 +519,7 @@ func (h *UploadHandler) HandleLiveInteraction(conn *SunnyNet.HttpConn) bool {
 			lastStatsLiveID = snapshot.LiveID
 			lastStatsViewer = snapshot.ViewerCount
 			lastStatsLike = snapshot.LikeCount
+			lastStatsRecommend = snapshot.RecommendCount
 			lastStatsHeat = snapshot.Heat
 			lastStatsOnline = snapshot.OnlineCount
 			lastStatsShare = snapshot.ShareCount
@@ -401,8 +531,8 @@ func (h *UploadHandler) HandleLiveInteraction(conn *SunnyNet.HttpConn) bool {
 			if snapshot.OnlineCount > 0 && snapshot.OnlineCount != snapshot.ViewerCount {
 				onlineDisplay = fmt.Sprintf("%d", snapshot.OnlineCount)
 			}
-			utils.Info("[直播互动] 状态数据: 场次=%s 观看=%d 点赞=%d 热度=%d 在线=%s 分享=%d 带货=%d",
-				snapshot.LiveID, snapshot.ViewerCount, snapshot.LikeCount, snapshot.Heat, onlineDisplay, snapshot.ShareCount, snapshot.ProductCount)
+			utils.Info("[直播互动] 状态数据: 场次=%s 观看=%d 点赞=%d 推荐=%d 热度=%d 在线=%s 分享=%d 带货=%d",
+				snapshot.LiveID, snapshot.ViewerCount, snapshot.LikeCount, snapshot.RecommendCount, snapshot.Heat, onlineDisplay, snapshot.ShareCount, snapshot.ProductCount)
 		} else {
 			lastStatsMu.Unlock()
 		}

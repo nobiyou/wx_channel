@@ -1628,6 +1628,17 @@ func (h *ConsoleAPIHandler) HandleVideoPlay(w http.ResponseWriter, r *http.Reque
 		w.Header().Set("Accept-Ranges", "bytes")
 	}
 
+	// 确保 Content-Type 是 video/mp4，便于浏览器和外部播放器直接识别并在线播放
+	ct := w.Header().Get("Content-Type")
+	if ct == "" || strings.HasPrefix(ct, "application/octet-stream") || strings.HasPrefix(ct, "binary/octet-stream") {
+		w.Header().Set("Content-Type", "video/mp4")
+	}
+
+	// 移除强制下载头，允许浏览器原生视频播放器内联流式播放
+	if cd := w.Header().Get("Content-Disposition"); strings.HasPrefix(cd, "attachment") {
+		w.Header().Del("Content-Disposition")
+	}
+
 	// 如果需要解密
 	if needsDecryption {
 		// 解析 Content-Range 头以获取起始偏移

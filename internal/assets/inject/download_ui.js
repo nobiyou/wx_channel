@@ -34,6 +34,88 @@ function positionHome(button, root) {
   button.style.right = 'auto';
 }
 
+  function copyText(value) {
+    if (!value) return Promise.reject(new Error('no text'));
+    const doc = root.document;
+    if (doc && typeof doc.execCommand === 'function') {
+      try {
+        const textarea = doc.createElement('textarea');
+        textarea.value = value;
+        textarea.setAttribute('readonly', '');
+        textarea.style.cssText = 'position:fixed;left:-9999px;top:-9999px;opacity:0;z-index:2147483647;';
+        doc.body.appendChild(textarea);
+        textarea.focus();
+        textarea.select();
+        textarea.setSelectionRange(0, textarea.value.length);
+        const copied = doc.execCommand('copy') !== false;
+        if (textarea.parentNode) textarea.parentNode.removeChild(textarea);
+        if (copied) return Promise.resolve();
+      } catch (_) {}
+    }
+    const nav = root.navigator;
+    if (nav?.clipboard?.writeText) {
+      return nav.clipboard.writeText(value);
+    }
+    return Promise.reject(new Error('clipboard failed'));
+  }
+  function copyWithSelection(value) {
+    return new Promise((resolve, reject) => {
+      let copied = false;
+      const doc = root.document;
+      if (!doc) return reject(new Error('no document'));
+      const textarea = doc.createElement('textarea');
+      textarea.value = value;
+      textarea.setAttribute('readonly', '');
+      textarea.style.cssText = 'position:fixed;left:-9999px;top:-9999px;opacity:0;z-index:2147483647;';
+      doc.body.appendChild(textarea);
+      try {
+        textarea.focus();
+        textarea.select();
+        textarea.setSelectionRange(0, textarea.value.length);
+        copied = doc.execCommand('copy') !== false;
+      } catch (_) {}
+      if (textarea.parentNode) textarea.parentNode.removeChild(textarea);
+      if (copied) resolve(); else reject(new Error('clipboard failed'));
+    });
+  }
+
+  function getVideoPageUrl(profile) {
+    if (profile && profile.pageUrl && /^https?:\/\//i.test(profile.pageUrl) && !profile.pageUrl.includes('liteapp.weixin.qq.com')) return profile.pageUrl;
+    if (profile && profile.shareUrl && /^https?:\/\//i.test(profile.shareUrl)) return profile.shareUrl;
+    const id = (profile && (profile.id || profile.objectId || profile.feedId)) || '';
+    const nonce = (profile && (profile.nonce_id || profile.nonceId || profile.objectNonceId)) || '';
+    if (typeof root.location !== 'undefined' && root.location.href) {
+      if (root.location.pathname && (root.location.pathname.includes('/pages/feed') || root.location.pathname.includes('/pages/home'))) {
+        if (!id || root.location.href.indexOf(id) !== -1 || root.location.search.includes('oid=')) {
+          if (!root.location.host.includes('liteapp.weixin.qq.com')) {
+            return root.location.href;
+          }
+        }
+      }
+    }
+    if (id) {
+      let base = 'https://channels.weixin.qq.com/web/pages/feed?oid=' + encodeURIComponent(id);
+      if (nonce) base += '&nid=' + encodeURIComponent(nonce);
+      base += '&objectId=' + encodeURIComponent(id);
+      if (nonce) base += '&nonceId=' + encodeURIComponent(nonce);
+      return base;
+    }
+    return (typeof root.location !== 'undefined' && root.location.href && !root.location.host.includes('liteapp.weixin.qq.com')) ? root.location.href : '';
+  }
+
+  function getDecryptedVideoUrl(profile) {
+    if (!profile) return '';
+    const rawUrl = (typeof root.__wx_channels_get_original_video_url__ === 'function' ? root.__wx_channels_get_original_video_url__(profile) : '') || profile.url || profile.videoUrl || (profile.media && (profile.media.fullUrl || profile.media.url)) || '';
+    if (!rawUrl) return '';
+    const key = profile.key || profile.decodeKey || profile.decryptKey || (profile.media && (profile.media.decodeKey || profile.media.decryptKey)) || '';
+    if (!key) return rawUrl;
+    let origin = 'http://127.0.0.1:2025';
+    if (typeof root.__wx_channels_server_origin__ === 'string' && root.__wx_channels_server_origin__) {
+      origin = root.__wx_channels_server_origin__;
+    }
+    return origin + '/api/video/play?url=' + encodeURIComponent(rawUrl) + '&key=' + encodeURIComponent(key);
+  }
+
   function showOptions(options) {
     const document = root.document, profile = options.profile;
     document.getElementById('wx-download-menu')?.remove();
@@ -43,19 +125,27 @@ function positionHome(button, root) {
     menu.setAttribute('role', 'dialog'); menu.setAttribute('aria-label', options.title || '下载选项'); menu.tabIndex = -1; menu.style.outline = 'none';
     const escape = value => String(value || '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
     const title = String(profile.title || '未知视频');
+    const isPicture = !!(profile && (profile.type === 'picture' || profile.objectDesc?.mediaType === 2));
+    const musicInfo = profile?.musicInfo || profile?.objectDesc?.followPostInfo?.musicInfo || profile?.objectDesc?.follow_post_info?.music_info;
+    const audioName = profile?.musicName || musicInfo?.name || musicInfo?.songName || '';
+    let descText = options.description || '';
+    if (isPicture && audioName && !descText.includes('音频')) {
+      descText += (descText ? ' · ' : '') + '🎵 音频: ' + String(audioName).slice(0, 24);
+    }
     let html = '<div style="padding:16px 20px;border-bottom:1px solid rgba(255,255,255,0.08);"><div style="font-size:15px;font-weight:500;color:#fff;margin-bottom:8px;">' + escape(options.title || '下载选项') + '</div>';
-    if (options.description) html += '<div style="font-size:12px;color:#07c160;margin-bottom:6px;line-height:1.4;">' + escape(options.description) + '</div>';
+    if (descText) html += '<div style="font-size:12px;color:#07c160;margin-bottom:6px;line-height:1.4;">' + escape(descText) + '</div>';
     html += '<div style="font-size:13px;color:#999;line-height:1.4;">' + escape(title.length > 30 ? title.slice(0,30) + '...' : title) + '</div></div><div style="padding:16px 20px;">';
-    if (!options.hasOriginal) html += '<div style="margin-bottom:12px;font-size:12px;color:#f0ad4e;line-height:1.4;">微信当前未返回原始流，默认使用最高可用画质。</div>';
+    if (!options.hasOriginal && !isPicture) html += '<div style="margin-bottom:12px;font-size:12px;color:#f0ad4e;line-height:1.4;">微信当前未返回原始流，默认使用最高可用画质。</div>';
     const specs = Array.isArray(profile.spec) ? profile.spec : [];
     if (specs.length) html += '<div style="margin-bottom:12px;font-size:12px;color:#999;">选择画质:</div>';
     const neutral = 'rgba(255,255,255,0.08)', green = 'rgba(7,193,96,0.15)';
     function option(className, label, index, primary) {
       return '<button type="button" class="' + className + '" data-index="' + index + '" style="display:block;width:100%;border:0;color:' + (primary ? '#07c160' : 'inherit') + ';padding:10px 16px;margin:8px 0;background:' + (primary ? green : neutral) + ';border-radius:6px;cursor:pointer;text-align:center;transition:background 0.2s;font-size:13px;font-family:inherit;' + (primary ? 'font-weight:500;' : '') + '">' + escape(label) + '</button>';
     }
-    html += option('download-option', options.primaryLabel, -1, specs.length > 0);
+    html += option('download-option', options.primaryLabel, -1, isPicture || specs.length > 0);
     specs.forEach((spec, index) => { html += option('download-option', (spec.fileFormat || '画质' + (index + 1)) + (spec.width && spec.height ? ' (' + spec.width + 'x' + spec.height + ')' : ''), index, false); });
-    html += option('download-cover', '下载封面', -1, true);
+    html += option('download-cover', '下载封面', -1, !isPicture);
+    if (!isPicture) html += option('copy-decrypted-link', '复制解密播放链接 (浏览器播放)', -1, false);
     if (options.onExport) html += option('export-raw-json', '导出原始JSON', -1, false);
     html += '</div><div style="padding:12px 20px;border-top:1px solid rgba(255,255,255,0.08);"><button type="button" class="close-menu" style="display:block;width:100%;border:0;background:transparent;padding:8px;text-align:center;cursor:pointer;color:#999;font-size:13px;font-family:inherit;">取消</button></div>';
     menu.innerHTML = html;
@@ -69,10 +159,30 @@ function positionHome(button, root) {
     function bind(element, handler, primary) {
       element.onmouseover = () => { element.style.background = primary ? 'rgba(7,193,96,0.25)' : 'rgba(255,255,255,0.15)'; };
       element.onmouseout = () => { element.style.background = primary ? green : neutral; };
-      element.onclick = event => { event.preventDefault(); event.stopPropagation(); if (closed || options.trustedOnly && !event.isTrusted) return; close(); handler(); };
+      element.onclick = event => { event.preventDefault(); event.stopPropagation(); if (closed || options.trustedOnly && !event.isTrusted) return; handler(); close(); };
     }
-    menu.querySelectorAll('.download-option').forEach((element,index) => bind(element,() => options.onVideo(index ? specs[index - 1] : null),index === 0 && specs.length > 0));
-    bind(menu.querySelector('.download-cover'),options.onCover,true);
+    menu.querySelectorAll('.download-option').forEach((element,index) => bind(element,() => options.onVideo(index ? specs[index - 1] : null),index === 0 && (isPicture || specs.length > 0)));
+    bind(menu.querySelector('.download-cover'),options.onCover,!isPicture);
+
+    const copyDecryptedLinkBtn = menu.querySelector('.copy-decrypted-link');
+    if (copyDecryptedLinkBtn) {
+      bind(copyDecryptedLinkBtn, () => {
+        if (typeof options.onCopyDecryptedLink === 'function') {
+          options.onCopyDecryptedLink();
+          return;
+        }
+        const decUrl = (typeof options.getDecryptedVideoUrl === 'function' ? options.getDecryptedVideoUrl(profile) : '') || getDecryptedVideoUrl(profile);
+        if (decUrl) {
+          copyText(decUrl).then(() => {
+            if (typeof root.__wx_log === 'function') root.__wx_log({ level: 'info', msg: '✅ 解密播放链接已复制 (可直接在浏览器播放)' });
+          }).catch(() => {
+            if (typeof root.__wx_log === 'function') root.__wx_log({ level: 'error', msg: '❌ 复制解密播放链接失败' });
+          });
+        } else if (typeof root.__wx_log === 'function') {
+          root.__wx_log({ level: 'warn', msg: '⚠️ 未找到视频链接' });
+        }
+      }, false);
+    }
     if (options.onExport) bind(menu.querySelector('.export-raw-json'),options.onExport,false);
     bind(menu.querySelector('.close-menu'),() => {},false);
     overlay.onclick = close;
@@ -99,6 +209,9 @@ function positionHome(button, root) {
     positionHome,
     progressText,
     showOptions,
+    copyText,
+    getVideoPageUrl,
+    getDecryptedVideoUrl,
     icon(size, classes) { return svg.replace(/width="20" height="20"/, 'width="' + size + '" height="' + size + '"').replace('h-full w-full wx-home-download-icon', classes || ''); }
   });
 })(globalThis);

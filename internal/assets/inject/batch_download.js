@@ -55,7 +55,8 @@ window.__wx_batch_download_manager__ = {
     return this.videos.filter(function (video) {
       if (tab === 'all') return true;
       if (tab === 'live_replay') return video.type === 'live_replay';
-      return video.type !== 'live_replay' && video.type !== 'live';
+      if (tab === 'picture') return video.type === 'picture';
+      return video.type !== 'live_replay' && video.type !== 'live' && video.type !== 'picture';
     });
   },
 
@@ -64,7 +65,7 @@ window.__wx_batch_download_manager__ = {
   },
 
   setActiveTab: function (tab) {
-    if (this.activeTab === 'all' || this.isDownloading || (tab !== 'video' && tab !== 'live_replay')) return false;
+    if (this.activeTab === 'all' || this.isDownloading || (tab !== 'video' && tab !== 'live_replay' && tab !== 'picture')) return false;
     this.activeTab = tab;
     this.currentPage = 1;
     return true;
@@ -164,6 +165,7 @@ function __show_batch_download_ui__(videos, title) {
     ? '<div role="tablist" aria-label="内容类型" style="display:flex;gap:8px;padding:12px 20px;">' +
       '<button type="button" id="batch-video-tab" role="tab" aria-controls="batch-list-container" style="' + tabStyle + '">视频</button>' +
       '<button type="button" id="batch-replay-tab" role="tab" aria-controls="batch-list-container" style="' + tabStyle + '">直播回放</button>' +
+      '<button type="button" id="batch-picture-tab" role="tab" aria-controls="batch-list-container" style="' + tabStyle + '">图文</button>' +
       '</div>'
     : '';
 
@@ -244,8 +246,11 @@ function __show_batch_download_ui__(videos, title) {
   // 绑定事件
   setTimeout(function () {
     if (hasMediaTabs) {
-      ['video', 'live_replay'].forEach(function (tab) {
-        var button = document.getElementById(tab === 'video' ? 'batch-video-tab' : 'batch-replay-tab');
+      var tabIds = { video: 'batch-video-tab', live_replay: 'batch-replay-tab', picture: 'batch-picture-tab' };
+      var tabOrder = ['video', 'live_replay', 'picture'];
+      tabOrder.forEach(function (tab, idx) {
+        var button = document.getElementById(tabIds[tab]);
+        if (!button) return;
         button.onclick = function () {
           if (__wx_batch_download_manager__.setActiveTab(tab)) {
             __render_batch_video_list__();
@@ -254,18 +259,20 @@ function __show_batch_download_ui__(videos, title) {
         };
         button.onkeydown = function (event) {
           var targetId;
-          if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-            targetId = tab === 'video' ? 'batch-replay-tab' : 'batch-video-tab';
+          if (event.key === 'ArrowLeft') {
+            targetId = tabIds[tabOrder[(idx - 1 + tabOrder.length) % tabOrder.length]];
+          } else if (event.key === 'ArrowRight') {
+            targetId = tabIds[tabOrder[(idx + 1) % tabOrder.length]];
           } else if (event.key === 'Home') {
-            targetId = 'batch-video-tab';
+            targetId = tabIds[tabOrder[0]];
           } else if (event.key === 'End') {
-            targetId = 'batch-replay-tab';
+            targetId = tabIds[tabOrder[tabOrder.length - 1]];
           } else {
             return;
           }
           event.preventDefault();
           var target = document.getElementById(targetId);
-          if (!target.disabled) {
+          if (target && !target.disabled) {
             target.click();
             target.focus();
           }
@@ -480,7 +487,12 @@ function __export_batch_video_list__() {
   var url = URL.createObjectURL(blob);
   var a = document.createElement('a');
   a.href = url;
-  a.download = (__wx_batch_download_manager__.activeTab === 'live_replay' ? 'batch_live_replays_' : 'batch_videos_') + new Date().toISOString().slice(0, 10) + '.json';
+  var prefix = __wx_batch_download_manager__.activeTab === 'live_replay'
+    ? 'batch_live_replays_'
+    : __wx_batch_download_manager__.activeTab === 'picture'
+      ? 'batch_pictures_'
+      : 'batch_videos_';
+  a.download = prefix + new Date().toISOString().slice(0, 10) + '.json';
   a.click();
   URL.revokeObjectURL(url);
 
@@ -502,7 +514,11 @@ function __clear_batch_video_list__() {
   }
 
   // 确认清空
-  var category = __wx_batch_download_manager__.activeTab === 'live_replay' ? '直播回放' : '视频';
+  var category = __wx_batch_download_manager__.activeTab === 'live_replay'
+    ? '直播回放'
+    : __wx_batch_download_manager__.activeTab === 'picture'
+      ? '图文'
+      : '视频';
   if (!confirm('确定要清空' + (__wx_batch_download_manager__.activeTab !== 'all' ? '当前分类的 ' : ' ') + count + ' 个' + category + '吗？')) {
     return;
   }
@@ -534,13 +550,16 @@ function __update_batch_download_ui__(videos, title) {
 }
 
 function __update_batch_counts__() {
-  // 统计视频和直播数量
+  // 统计视频、直播和图文数量
   var allVideos = __wx_batch_download_manager__.videos;
   var videoCount = 0;
   var liveCount = 0;
+  var pictureCount = 0;
   allVideos.forEach(function (v) {
     if (v.type === 'live' || v.type === 'live_replay') {
       liveCount++;
+    } else if (v.type === 'picture') {
+      pictureCount++;
     } else if (v.type === 'media' || !v.type) {
       videoCount++;
     }
@@ -558,13 +577,18 @@ function __update_batch_counts__() {
       if (liveCount > 0) {
         statsText += ', ' + liveCount + ' 个直播';
       }
+      if (pictureCount > 0) {
+        statsText += ', ' + pictureCount + ' 个图文';
+      }
     } else if (/\/pages\/(?:lite\/)?profile$/.test(currentPath)) {
       // 分类数量由标签展示，标题栏只显示已采集的总量。
       statsText = '已加载 ' + allVideos.length + ' 项';
     } else {
       // 其他页面：默认显示
-      if (liveCount > 0) {
-        statsText = videoCount + ' 个视频, ' + liveCount + ' 个直播';
+      if (liveCount > 0 || pictureCount > 0) {
+        statsText = videoCount + ' 个视频';
+        if (liveCount > 0) statsText += ', ' + liveCount + ' 个直播';
+        if (pictureCount > 0) statsText += ', ' + pictureCount + ' 个图文';
       } else {
         statsText = allVideos.length + ' 个';
       }
@@ -574,11 +598,16 @@ function __update_batch_counts__() {
   }
 
   if (__wx_batch_download_manager__.activeTab !== 'all') {
-    ['video', 'live_replay'].forEach(function (tab) {
-      var button = document.getElementById(tab === 'video' ? 'batch-video-tab' : 'batch-replay-tab');
+    var tabMeta = {
+      video: { id: 'batch-video-tab', label: '视频' },
+      live_replay: { id: 'batch-replay-tab', label: '直播回放' },
+      picture: { id: 'batch-picture-tab', label: '图文' }
+    };
+    ['video', 'live_replay', 'picture'].forEach(function (tab) {
+      var button = document.getElementById(tabMeta[tab].id);
       if (!button) return;
       var active = __wx_batch_download_manager__.activeTab === tab;
-      button.textContent = (tab === 'video' ? '视频' : '直播回放') + '（' + __wx_batch_download_manager__.getVideosForTab(tab).length + '）';
+      button.textContent = tabMeta[tab].label + '（' + __wx_batch_download_manager__.getVideosForTab(tab).length + '）';
       button.setAttribute('aria-selected', String(active));
       button.tabIndex = active ? 0 : -1;
       button.disabled = __wx_batch_download_manager__.isDownloading;
@@ -587,7 +616,8 @@ function __update_batch_counts__() {
       button.style.color = active ? '#fff' : '#bbb';
       button.style.cursor = button.disabled ? 'not-allowed' : 'pointer';
     });
-    document.getElementById('batch-list-container').setAttribute('aria-labelledby', __wx_batch_download_manager__.activeTab === 'video' ? 'batch-video-tab' : 'batch-replay-tab');
+    var activeMeta = tabMeta[__wx_batch_download_manager__.activeTab] || tabMeta.video;
+    document.getElementById('batch-list-container').setAttribute('aria-labelledby', activeMeta.id);
   }
 }
 
@@ -602,11 +632,15 @@ function __render_batch_video_list__() {
   if (pageVideos.length === 0) {
     var empty = document.createElement('div');
     empty.style.cssText = 'padding:24px 8px;text-align:center;color:#bbb;line-height:1.8;';
-    empty.textContent = __wx_batch_download_manager__.activeTab === 'live_replay'
-      ? '暂无直播回放，请先在个人主页打开直播回放列表以加载数据。'
-      : __wx_batch_download_manager__.getVideosForTab('live_replay').length > 0
-        ? '暂无视频，可切换「直播回放」查看已加载的回放。'
-        : '暂无视频数据';
+    if (__wx_batch_download_manager__.activeTab === 'live_replay') {
+      empty.textContent = '暂无直播回放，请先在个人主页打开直播回放列表以加载数据。';
+    } else if (__wx_batch_download_manager__.activeTab === 'picture') {
+      empty.textContent = '暂无图文，请先在个人主页滚动加载图文内容。';
+    } else if (__wx_batch_download_manager__.getVideosForTab('live_replay').length > 0 || __wx_batch_download_manager__.getVideosForTab('picture').length > 0) {
+      empty.textContent = '暂无视频，可切换「直播回放」或「图文」查看已加载的内容。';
+    } else {
+      empty.textContent = '暂无视频数据';
+    }
     listContainer.appendChild(empty);
   }
 
@@ -755,6 +789,18 @@ function __render_batch_video_list__() {
       replayBadge.style.cssText = 'display:inline-block;margin-left:6px;background:#fa5151;color:#fff;font-size:10px;padding:2px 4px;border-radius:2px;vertical-align:middle;';
       replayBadge.textContent = '回放';
       titleDiv.appendChild(replayBadge);
+    }
+    // 如果是图文，添加图文标签
+    else if (video.type === 'picture') {
+      var picFiles = Array.isArray(video.files) ? video.files : (video.objectDesc && Array.isArray(video.objectDesc.media) ? video.objectDesc.media : []);
+      var picMusicInfo = video.musicInfo ||
+        (video.objectDesc && video.objectDesc.followPostInfo && video.objectDesc.followPostInfo.musicInfo) ||
+        (video.objectDesc && video.objectDesc.follow_post_info && video.objectDesc.follow_post_info.music_info) || null;
+      var picHasAudio = !!(video.audio_url || (picMusicInfo && (picMusicInfo.mediaStreamingUrl || picMusicInfo.media_streaming_url)));
+      var picBadge = document.createElement('span');
+      picBadge.style.cssText = 'display:inline-block;margin-left:6px;background:rgba(7,193,96,0.2);color:#07c160;font-size:10px;padding:2px 5px;border-radius:2px;vertical-align:middle;';
+      picBadge.textContent = '图文·' + picFiles.length + '图' + (picHasAudio ? '+音频' : '');
+      titleDiv.appendChild(picBadge);
     }
     // 如果是直播且不能下载，添加提示
     else if (isLive || !canDownload) {
@@ -932,6 +978,39 @@ async function __batch_download_selected__() {
     // 构建批量下载请求数据
     var batchVideos = formattedVideos.map(function(video) {
       var authorName = video.nickname || (video.contact && video.contact.nickname) || '未知作者';
+      var isPicture = video.type === 'picture' || (video.objectDesc && video.objectDesc.mediaType === 2);
+      if (isPicture) {
+        var picFiles = Array.isArray(video.files) ? video.files : (video.objectDesc && Array.isArray(video.objectDesc.media) ? video.objectDesc.media : []);
+        var pictureUrls = picFiles.map(function (f) { return f && f.url ? String(f.url).trim() : ''; }).filter(Boolean);
+        var musicInfo = video.musicInfo ||
+          (video.objectDesc && video.objectDesc.followPostInfo && video.objectDesc.followPostInfo.musicInfo) ||
+          (video.objectDesc && video.objectDesc.follow_post_info && video.objectDesc.follow_post_info.music_info) || null;
+        var audioUrl = video.audio_url || (musicInfo && (musicInfo.mediaStreamingUrl || musicInfo.media_streaming_url)) || '';
+        var musicName = video.musicName || (musicInfo && (musicInfo.name || musicInfo.songName)) || '';
+        var musicSinger = (musicInfo && (musicInfo.artist || musicInfo.singer)) || '';
+        return {
+          id: video.id || '',
+          url: pictureUrls[0] || video.url || '',
+          title: video.title || video.id || String(Date.now()),
+          author: authorName,
+          coverUrl: video.thumbUrl || video.coverUrl || '',
+          fileFormat: 'zip',
+          isPicture: true,
+          pictureUrls: pictureUrls,
+          audioUrl: audioUrl,
+          musicName: musicName,
+          musicSinger: musicSinger,
+          createTime: __format_batch_create_time__(video.createtime || 0),
+          metricsSource: video.metricsSource || '',
+          metricsObservedAt: video.metricsObservedAt || '',
+          metricValues: {
+            likeCount: video.likeCount,
+            commentCount: video.commentCount,
+            favCount: video.favCount,
+            forwardCount: video.forwardCount
+          }
+        };
+      }
       var normalizedDownload = typeof __wx_channels_normalize_batch_video_download__ === 'function'
         ? __wx_channels_normalize_batch_video_download__(video)
         : typeof __wx_channels_normalize_video_download__ === 'function'

@@ -369,6 +369,9 @@ func (h *UploadHandler) Handle(Conn *SunnyNet.HttpConn) bool {
 	if h.HandleSaveCover(Conn) {
 		return true
 	}
+	if h.HandleDownloadPictureBundle(Conn) {
+		return true
+	}
 	if h.HandleCancelDownload(Conn) {
 		return true
 	}
@@ -1225,6 +1228,186 @@ func (h *UploadHandler) HandleSaveCover(Conn *SunnyNet.HttpConn) bool {
 		return true
 	}
 	h.sendJSONResponse(Conn, 200, responseBytes)
+	return true
+}
+
+// HandleDownloadPictureBundle 处理图文及背景音频打包下载请求
+func (h *UploadHandler) HandleDownloadPictureBundle(Conn *SunnyNet.HttpConn) bool {
+	if Conn.Request.URL.Path != "/__wx_channels_api/download_picture_bundle" {
+		return false
+	}
+
+	if h.getConfig() != nil && h.getConfig().SecretToken != "" {
+		if Conn.Request.Header.Get("X-Local-Auth") != h.getConfig().SecretToken {
+			headers := http.Header{}
+			headers.Set("Content-Type", "application/json")
+			headers.Set("X-Content-Type-Options", "nosniff")
+			Conn.StopRequest(401, `{"success":false,"error":"unauthorized"}`, headers)
+			return true
+		}
+	}
+	if h.getConfig() != nil && len(h.getConfig().AllowedOrigins) > 0 {
+		origin := Conn.Request.Header.Get("Origin")
+		if origin != "" {
+			allowed := false
+			for _, o := range h.getConfig().AllowedOrigins {
+				if o == origin {
+					allowed = true
+					break
+				}
+			}
+			if !allowed {
+				headers := http.Header{}
+				headers.Set("Content-Type", "application/json")
+				headers.Set("X-Content-Type-Options", "nosniff")
+				Conn.StopRequest(403, `{"success":false,"error":"forbidden_origin"}`, headers)
+				return true
+			}
+		}
+	}
+
+	if Conn.Request.Method != "POST" {
+		h.sendErrorResponse(Conn, fmt.Errorf("method not allowed: %s", Conn.Request.Method))
+		return true
+	}
+	if Conn.Request.Body == nil {
+		h.sendErrorResponse(Conn, fmt.Errorf("request body is nil"))
+		return true
+	}
+	body, err := io.ReadAll(Conn.Request.Body)
+	if err != nil {
+		utils.HandleError(err, "读取download_picture_bundle请求体")
+		h.sendErrorResponse(Conn, err)
+		return true
+	}
+	defer Conn.Request.Body.Close()
+
+	var req struct {
+		VideoID     string   `json:"videoId"`
+		Title       string   `json:"title"`
+		Author      string   `json:"author"`
+		CoverURL    string   `json:"coverUrl"`
+		PictureURLs []string `json:"pictureUrls"`
+		MusicURL    string   `json:"audioUrl"`
+		MusicName   string   `json:"musicName"`
+		MusicSinger string   `json:"musicSinger"`
+		ForceSave   bool     `json:"forceSave"`
+	}
+	if err := json.Unmarshal(body, &req); err != nil {
+		utils.HandleError(err, "解析download_picture_bundle JSON")
+		h.sendErrorResponse(Conn, err)
+		return true
+	}
+	if len(req.PictureURLs) == 0 && strings.TrimSpace(req.MusicURL) == "" {
+		h.sendErrorResponse(Conn, fmt.Errorf("图文图片与音频URL不能同时为空"))
+		return true
+	}
+
+	authorFolder := utils.CleanFolderName(req.Author)
+	if authorFolder == "" {
+		authorFolder = "未知作者"
+	}
+	downloadsDir, err := h.getDownloadsDir()
+	if err != nil {
+		utils.HandleError(err, "获取下载目录")
+		h.sendErrorResponse(Conn, err)
+		return true
+	}
+	savePath := filepath.Join(downloadsDir, authorFolder)
+	if err := utils.EnsureDir(savePath); err != nil {
+		utils.HandleError(err, "创建作者目录")
+		h.sendErrorResponse(Conn, err)
+		return true
+	}
+
+	baseName := utils.CleanFilenameForDownload(req.Title)
+	if baseName == "" {
+		if req.VideoID != "" {
+			baseName = utils.CleanFilenameForDownload(req.VideoID)
+		} else {
+			baseName = fmt.Sprintf("picture_%d", time.Now().Unix())
+		}
+	}
+	zipFilename := utils.EnsureExtension(baseName, ".zip")
+	zipPath := filepath.Join(savePath, zipFilename)
+	if !req.ForceSave {
+		if req.VideoID != "" && h.downloadService != nil {
+			downloadID := req.VideoID + ":picture_zip"
+			if existing, err := h.downloadService.GetByID(downloadID); err == nil && existing != nil && existing.FilePath != "" {
+				if stat, statErr := os.Stat(existing.FilePath); statErr == nil && stat.Size() > 0 {
+					relativePath, _ := filepath.Rel(downloadsDir, existing.FilePath)
+					utils.Info("⏭️ [图文下载] 图文压缩包已存在，跳过: %s", relativePath)
+					respBytes, _ := json.Marshal(map[string]interface{}{
+						"success":      true,
+						"path":         existing.FilePath,
+						"relativePath": relativePath,
+						"size":         float64(stat.Size()) / (1024 * 1024),
+						"skipped":      true,
+						"message":      "图文压缩包已存在，跳过下载",
+					})
+					h.sendJSONResponse(Conn, 200, respBytes)
+					return true
+				}
+			}
+		}
+		zipPath = utils.GenerateUniquePathWithSuffix(savePath, zipFilename, "")
+	}
+
+	tmpHint := req.VideoID
+	if strings.TrimSpace(tmpHint) == "" {
+		tmpHint = utils.RandomString(8)
+	}
+	tmpPath := utils.BuildTempDownloadPath(zipPath, tmpHint)
+
+	utils.Info("📦 [图文下载] 开始打包下载 | 标题=%s | 图片=%d | 含音频=%t", baseName, len(req.PictureURLs), strings.TrimSpace(req.MusicURL) != "")
+
+	result, bundleErr := services.DownloadPictureBundle(context.Background(), services.PictureBundleRequest{
+		ID:            req.VideoID,
+		Title:         req.Title,
+		Author:        req.Author,
+		PictureURLs:   req.PictureURLs,
+		MusicURL:      req.MusicURL,
+		MusicName:     req.MusicName,
+		MusicSinger:   req.MusicSinger,
+		TargetZipPath: zipPath,
+		TempZipPath:   tmpPath,
+	})
+	if bundleErr != nil {
+		utils.Error("❌ [图文下载] 打包失败: %v", bundleErr)
+		h.sendErrorResponse(Conn, bundleErr)
+		return true
+	}
+
+	relativePath, _ := filepath.Rel(downloadsDir, result.ZipPath)
+	sizeMB := float64(result.SizeBytes) / (1024 * 1024)
+	if req.VideoID != "" && h.downloadService != nil {
+		record := &database.DownloadRecord{
+			ID:           req.VideoID + ":picture_zip",
+			VideoID:      req.VideoID,
+			Title:        req.Title,
+			Author:       req.Author,
+			CoverURL:     req.CoverURL,
+			FileSize:     result.SizeBytes,
+			FilePath:     result.ZipPath,
+			RelativePath: relativePath,
+			Format:       "zip",
+			Status:       database.DownloadStatusCompleted,
+			DownloadTime: time.Now(),
+		}
+		_ = h.downloadService.Create(record)
+	}
+
+	utils.Info("✓ [图文下载] 打包完成: %s (%.2f MB, %d图, 音频=%t)", relativePath, sizeMB, result.ImageCount, result.HasAudio)
+	respBytes, _ := json.Marshal(map[string]interface{}{
+		"success":      true,
+		"path":         result.ZipPath,
+		"relativePath": relativePath,
+		"size":         sizeMB,
+		"imageCount":   result.ImageCount,
+		"hasAudio":     result.HasAudio,
+		"message":      fmt.Sprintf("已保存图文包 (%d张图片%s)", result.ImageCount, map[bool]string{true: " + 音频", false: ""}[result.HasAudio]),
+	})
+	h.sendJSONResponse(Conn, 200, respBytes)
 	return true
 }
 

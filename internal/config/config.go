@@ -44,6 +44,7 @@ type Config struct {
 	SecretToken     string   `mapstructure:"secret_token"`
 	WebConsoleToken string   `mapstructure:"web_console_token"`
 	AllowedOrigins  []string `mapstructure:"allowed_origins"`
+	LoopbackOnly    bool     `mapstructure:"loopback_only"`
 
 	// 并发与限流
 	UploadChunkConcurrency   int           `mapstructure:"upload_chunk_concurrency"`
@@ -131,6 +132,9 @@ func loadConfig() *Config {
 	// 配置环境变量自动加载
 	viper.SetEnvPrefix("WX_CHANNEL")
 	viper.AutomaticEnv()
+	_ = viper.BindEnv("secret_token", "WX_CHANNEL_TOKEN", "WX_CHANNEL_SECRET_TOKEN")
+	_ = viper.BindEnv("loopback_only", "WX_CHANNEL_LOOPBACK_ONLY")
+	_ = viper.BindEnv("download_dir", "WX_CHANNEL_DOWNLOAD_DIR")
 	// 替换环境变量中的点号，但这通常用于嵌套结构，这里是扁平的
 	// 如果需要支持 WX_CHANNEL_DOWNLOAD_DIR 映射到 download_dir，
 	// viper 默认会将 key 中的 mapstructure 标签转换为大写并作为 env 查找
@@ -209,6 +213,7 @@ func setDefaults() {
 	viper.SetDefault("save_delay", 500*time.Millisecond)
 
 	viper.SetDefault("web_console_token", "@dongzuren")
+	viper.SetDefault("loopback_only", false)
 	// Keep the built-in clients reachable while retaining an explicit origin
 	// allowlist for browser requests. The video page and local console use
 	// separate origins from the official-account page.
@@ -299,7 +304,7 @@ cloud_secret: ""
 auto_open_channels: %t # 是否自动打开并检查视频号页面
 
 # === 视频号兼容模式（可选）===
-finder_mode: ""              # 空值/off=保持现状；web=备份后关闭 LiteApp 接管；status/restore=检查/恢复后退出
+finder_mode: web             # web=默认网页兼容模式(不加载LiteApp DLL)；off/空值=关闭web，启用LiteApp DLL读取通道；status/restore=检查/恢复后退出
 finder_config: ""            # 留空自动查找；也可指定 engineConfig.json 的完整路径
 
 # === 设备标识 ===
@@ -376,8 +381,6 @@ radar_enabled: false          # 是否启用对标雷达，修改后需重启程
 	updatedContent := strings.Join(lines, "\n")
 	if err := os.WriteFile(configFile, []byte(updatedContent), 0644); err != nil {
 		fmt.Printf("Warning: Failed to update config file: %v\n", err)
-	} else {
-		fmt.Printf("Enhanced device ID persisted: %s\n", deviceID)
 	}
 
 	return deviceID

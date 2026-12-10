@@ -105,23 +105,50 @@ function __wx_channels_prepare_download_filename__(filename, requiredSuffix, ext
   return title + suffix;
 }
 
-/** 下载图片 */
+/** 下载图文打包（浏览器端兜底：含图片和背景音频） */
 async function __wx_channels_download3(profile, filename) {
   console.log("__wx_channels_download3");
   await __wx_load_script("https://res.wx.qq.com/t/wx_fed/cdn_libs/res/FileSaver.min.js");
   await __wx_load_script("https://res.wx.qq.com/t/wx_fed/cdn_libs/res/jszip.min.js");
 
   var zip = new JSZip();
-  zip.file("contact.txt", JSON.stringify(profile.contact, null, 2));
+  zip.file("contact.txt", JSON.stringify(profile.contact || {}, null, 2));
   var folder = zip.folder("images");
+  var files = Array.isArray(profile.files) ? profile.files : [];
 
-  var fetchPromises = profile.files.map(function (f, index) {
+  var fetchPromises = files.map(function (f, index) {
+    if (!f || !f.url) return Promise.resolve();
     return fetch(f.url).then(function (response) {
       return response.blob();
     }).then(function (blob) {
-      folder.file((index + 1) + ".png", blob);
+      var ext = '.jpg';
+      if (blob && blob.type) {
+        if (blob.type.indexOf('png') >= 0) ext = '.png';
+        else if (blob.type.indexOf('webp') >= 0) ext = '.webp';
+        else if (blob.type.indexOf('gif') >= 0) ext = '.gif';
+      }
+      folder.file(String(index + 1).padStart(2, '0') + ext, blob);
     });
   });
+
+  var musicInfo = (profile.musicInfo) ||
+    (profile.objectDesc && profile.objectDesc.followPostInfo && profile.objectDesc.followPostInfo.musicInfo) ||
+    (profile.objectDesc && profile.objectDesc.follow_post_info && profile.objectDesc.follow_post_info.music_info) || null;
+  var audioUrl = profile.audio_url || (musicInfo && (musicInfo.mediaStreamingUrl || musicInfo.media_streaming_url)) || '';
+  if (audioUrl) {
+    var audioName = __wx_channels_clean_download_filename__((musicInfo && (musicInfo.name || musicInfo.songName)) || 'audio');
+    fetchPromises.push(
+      fetch(audioUrl).then(function (response) {
+        return response.blob();
+      }).then(function (blob) {
+        var ext = '.mp3';
+        if (blob && blob.type && (blob.type.indexOf('mp4') >= 0 || blob.type.indexOf('aac') >= 0 || blob.type.indexOf('m4a') >= 0)) {
+          ext = '.m4a';
+        }
+        zip.folder("audio").file(audioName + ext, blob);
+      }).catch(function () {})
+    );
+  }
 
   try {
     await Promise.all(fetchPromises);
@@ -130,6 +157,51 @@ async function __wx_channels_download3(profile, filename) {
   } catch (err) {
     __wx_log({ msg: "下载失败\n" + err.message });
   }
+}
+
+async function __wx_channels_download_picture_bundle_via_backend__(profile, filename) {
+  var files = Array.isArray(profile.files) ? profile.files : (profile.objectDesc && Array.isArray(profile.objectDesc.media) ? profile.objectDesc.media : []);
+  var pictureUrls = files.map(function (f) { return f && f.url ? String(f.url).trim() : ''; }).filter(Boolean);
+  var musicInfo = profile.musicInfo ||
+    (profile.objectDesc && profile.objectDesc.followPostInfo && profile.objectDesc.followPostInfo.musicInfo) ||
+    (profile.objectDesc && profile.objectDesc.follow_post_info && profile.objectDesc.follow_post_info.music_info) || null;
+  var audioUrl = profile.audio_url || (musicInfo && (musicInfo.mediaStreamingUrl || musicInfo.media_streaming_url)) || '';
+  var musicName = profile.musicName || (musicInfo && (musicInfo.name || musicInfo.songName)) || '';
+  var musicSinger = (musicInfo && (musicInfo.artist || musicInfo.singer)) || '';
+
+  if (pictureUrls.length === 0 && !audioUrl) {
+    throw new Error('当前图文没有可下载的图片或音频链接');
+  }
+
+  var headers = { 'Content-Type': 'application/json' };
+  if (window.__WX_LOCAL_TOKEN__) {
+    headers['X-Local-Auth'] = window.__WX_LOCAL_TOKEN__;
+  }
+  var response = await fetch('/__wx_channels_api/download_picture_bundle', {
+    method: 'POST',
+    headers: headers,
+    body: JSON.stringify({
+      videoId: profile.id || '',
+      title: profile.title || filename || '',
+      author: profile.nickname || (profile.contact && profile.contact.nickname) || '未知作者',
+      coverUrl: profile.thumbUrl || profile.fullThumbUrl || profile.coverUrl || '',
+      pictureUrls: pictureUrls,
+      audioUrl: audioUrl,
+      musicName: musicName,
+      musicSinger: musicSinger,
+      forceSave: false
+    })
+  });
+  var data = await response.json();
+  if (!response.ok || !data || !data.success) {
+    throw new Error((data && data.error) || ('HTTP ' + response.status));
+  }
+  if (data.skipped) {
+    __wx_log({ level: 'info', msg: '⏭️ 图文压缩包已存在，跳过: ' + (data.relativePath || filename) });
+  } else {
+    __wx_log({ level: 'info', msg: '✅ ' + (data.message || '图文打包下载完成') + ' -> ' + (data.relativePath || '') });
+  }
+  return data;
 }
 
 function __wx_channels_export_current_raw_json__() {
@@ -219,6 +291,9 @@ function __wx_channels_get_original_video_url__(profile) {
 }
 
 function __wx_channels_has_true_original__(profile) {
+  if (profile && (profile.type === 'picture' || (profile.objectDesc && profile.objectDesc.mediaType === 2))) {
+    return true;
+  }
   // A signed playable URL is only a rendition entry point. Treat it as the
   // original stream when the page exposes an explicit fullUrl; otherwise the
   // caller must select a concrete media.spec such as xWT111.
@@ -255,6 +330,14 @@ function __wx_channels_get_best_available_spec__(profile) {
 }
 
 function __wx_channels_primary_download_label__(profile) {
+  if (profile && (profile.type === 'picture' || (profile.objectDesc && profile.objectDesc.mediaType === 2))) {
+    var files = Array.isArray(profile.files) ? profile.files : (profile.objectDesc && Array.isArray(profile.objectDesc.media) ? profile.objectDesc.media : []);
+    var musicInfo = profile.musicInfo ||
+      (profile.objectDesc && profile.objectDesc.followPostInfo && profile.objectDesc.followPostInfo.musicInfo) ||
+      (profile.objectDesc && profile.objectDesc.follow_post_info && profile.objectDesc.follow_post_info.music_info) || null;
+    var hasAudio = !!(profile.audio_url || (musicInfo && (musicInfo.mediaStreamingUrl || musicInfo.media_streaming_url)));
+    return '打包下载图文 (' + files.length + '张图片' + (hasAudio ? ' + 音频' : '') + ')';
+  }
   if (__wx_channels_has_true_original__(profile)) return '原始视频';
 
   var best = __wx_channels_get_best_available_spec__(profile);
@@ -545,10 +628,15 @@ async function __wx_channels_handle_click_download__(spec) {
   __wx_log({ level: 'info', msg: '下载模式<' + normalized.mode + '>' });
   __wx_log({ level: 'debug', msg: '视频链接<' + _profile.url + '>' });
 
-  if (_profile.type === "picture") {
+  if (_profile.type === "picture" || (_profile.objectDesc && _profile.objectDesc.mediaType === 2)) {
     filename = __wx_channels_prepare_download_filename__(filename, '', '');
-    __wx_log({ level: 'info', msg: '下载文件名<' + filename + '>' });
-    __wx_channels_download3(_profile, filename);
+    __wx_log({ level: 'info', msg: '开始打包下载图文<' + filename + '.zip>' });
+    try {
+      await __wx_channels_download_picture_bundle_via_backend__(_profile, filename);
+    } catch (backendErr) {
+      __wx_log({ level: 'warn', msg: '⚠️ 后端图文打包失败，尝试浏览器打包: ' + (backendErr && backendErr.message ? backendErr.message : backendErr) });
+      await __wx_channels_download3(_profile, filename);
+    }
     return;
   }
 

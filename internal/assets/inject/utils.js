@@ -178,6 +178,11 @@ var WXU = (() => {
     var media = feed.objectDesc.media && feed.objectDesc.media[0];
     if (!media) return null;
     if (type === 2) {
+      var followPost = feed.objectDesc.followPostInfo || feed.objectDesc.follow_post_info || null;
+      var musicInfo = (followPost && (followPost.musicInfo || followPost.music_info)) || null;
+      var audioInfo = feed.objectDesc.audioInfo || feed.objectDesc.audio_info || null;
+      var audioUrl = (musicInfo && (musicInfo.mediaStreamingUrl || musicInfo.media_streaming_url || musicInfo.audioUrl || musicInfo.url)) ||
+        (audioInfo && (audioInfo.audioUrl || audioInfo.audio_url || audioInfo.url || audioInfo.mediaStreamingUrl)) || "";
       return {
         ...feed,
         type: "picture",
@@ -188,6 +193,9 @@ var WXU = (() => {
         thumbUrl: media.thumbUrl || media.coverUrl,
         title: clean_html_tags(feed.objectDesc.description),
         files: feed.objectDesc.media,
+        audio_url: audioUrl,
+        musicInfo: musicInfo,
+        followPostInfo: followPost,
         spec: [],
         contact: contact,
         nickname: contact ? contact.nickname : "",

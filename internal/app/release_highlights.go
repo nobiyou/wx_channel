@@ -3,9 +3,9 @@ package app
 const releaseHighlightsVersion = "5.7.22"
 
 var releaseHighlights = [...]string{
-	"视频号兼容 - 提供微信 4.2.x 视频号网页回退入口，恢复旧版页面注入路径",
-	"配置接入 - finder_mode 和 finder_config 支持 YAML 配置，启动参数优先",
-	"备份恢复 - 修改前保存原文件，恢复时只还原 handleFinder 开关",
-	"启动检查 - 首次切换需退出微信，已应用的配置可直接重复启动",
-	"普通版发布 - 内嵌原生 DLL，无需 Python 或 Frida，网页代理需管理员权限",
+	"图文打包 - 新增视频号图文识别与下载，支持高清图片与背景音频打包为 ZIP",
+	"批量三分类 - 个人主页与赞/收藏批量下载新增「图文」标签，与视频、回放独立筛选",
+	"启动优化 - 默认启用 web 兼容模式(不加载 LiteApp DLL)，关闭 web 后启用 DLL 通道",
+	"无感兼容 - 不强制退出微信；检测到未关闭 LiteApp 时提醒并每 5 秒后台自动切换",
+	"跨版本适配 - LiteApp 原生 Hook 支持特征码动态扫描，自适应多版本 flue.dll",
 }

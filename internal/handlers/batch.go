@@ -78,9 +78,14 @@ type BatchTask struct {
 	VideoURL     string `json:"videoUrl,omitempty"`   // 视频URL（数据库格式）
 	CoverURL     string `json:"coverUrl,omitempty"`   // 封面URL（数据库格式）
 	DecryptKey   string `json:"decryptKey,omitempty"` // 解密密钥（数据库格式）
-	DurationMs   int64  `json:"durationMs,omitempty"` // 时长毫秒（数据库格式，字段名为duration但类型是int64）
-	Size         int64  `json:"size,omitempty"`       // 大小字节（数据库格式）
-	GopeedTaskID string `json:"-"`
+	DurationMs   int64    `json:"durationMs,omitempty"` // 时长毫秒（数据库格式，字段名为duration但类型是int64）
+	Size         int64    `json:"size,omitempty"`       // 大小字节（数据库格式）
+	IsPicture    bool     `json:"isPicture,omitempty"`
+	PictureURLs  []string `json:"pictureUrls,omitempty"`
+	AudioURL     string   `json:"audioUrl,omitempty"`
+	MusicName    string   `json:"musicName,omitempty"`
+	MusicSinger  string   `json:"musicSinger,omitempty"`
+	GopeedTaskID string   `json:"-"`
 	TempPath     string `json:"-"`
 	FinalPath    string `json:"-"`
 }
@@ -551,6 +556,47 @@ func (h *BatchHandler) downloadVideo(ctx context.Context, task *BatchTask, downl
 		SizeBytes:  task.Size,
 		SizeText:   task.SizeMB,
 	}, includeVideoID, filenameTemplate)
+
+	if task.IsPicture || len(task.PictureURLs) > 0 {
+		baseName := strings.TrimSuffix(cleanFilename, filepath.Ext(cleanFilename))
+		zipFilename := utils.EnsureExtension(baseName, ".zip")
+		requiredSuffix := ""
+		if includeVideoID && strings.TrimSpace(filenameTemplate) == "" {
+			requiredSuffix = utils.VideoFilenameRequiredSuffix(zipFilename, task.ID)
+		}
+		desiredPath := utils.BuildDownloadFilePath(savePath, zipFilename, requiredSuffix)
+		if !forceRedownload {
+			if _, err := os.Stat(desiredPath); err == nil {
+				desiredPath = utils.GenerateUniquePathWithSuffix(savePath, zipFilename, requiredSuffix)
+			}
+		}
+		tmpHint := task.ID
+		if strings.TrimSpace(tmpHint) == "" {
+			tmpHint = utils.RandomString(8)
+		}
+		tmpPath := utils.BuildTempDownloadPath(desiredPath, tmpHint)
+		result, err := services.DownloadPictureBundle(ctx, services.PictureBundleRequest{
+			ID:            task.ID,
+			Title:         task.Title,
+			Author:        task.GetAuthor(),
+			PictureURLs:   task.PictureURLs,
+			MusicURL:      task.AudioURL,
+			MusicName:     task.MusicName,
+			MusicSinger:   task.MusicSinger,
+			TargetZipPath: desiredPath,
+			TempZipPath:   tmpPath,
+			OnProgress: func(downloaded int64, total int64, percentage float64) {
+				h.downloadProgressCallback(taskIdx)(percentage, downloaded, total)
+			},
+		})
+		if err != nil {
+			return err
+		}
+		task.FileFormat = "zip"
+		h.saveDownloadRecord(task, result.ZipPath, "completed")
+		return nil
+	}
+
 	cleanFilename = utils.EnsureExtension(cleanFilename, ".mp4")
 	requiredSuffix := ""
 	if includeVideoID && strings.TrimSpace(filenameTemplate) == "" {
