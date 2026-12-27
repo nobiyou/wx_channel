@@ -1,6 +1,6 @@
 package app
 
-const releaseHighlightsVersion = "5.7.23"
+const releaseHighlightsVersion = "5.7.24"
 
 var releaseHighlights = [...]string{
 	"图文实况 - 新增视频号图文及实况照片识别，支持高清图片、实况视频与音频打包 ZIP",
