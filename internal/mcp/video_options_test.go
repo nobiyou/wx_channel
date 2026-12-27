@@ -11,7 +11,6 @@ import (
 	"time"
 	"wx_channel/internal/config"
 	"wx_channel/internal/database"
-	"wx_channel/internal/liteapp"
 )
 
 func TestCapturedVideoFormatsHaveIndependentFilesAndCompletion(t *testing.T) {
@@ -102,34 +101,6 @@ func TestCapturedVideoUsesLegacyFilenameRulesAndCustomTemplates(t *testing.T) {
 				t.Fatal("filename projection replaced the source title")
 			}
 		})
-	}
-}
-
-func TestCapturedFilenameTemplateUsesPageMetadata(t *testing.T) {
-	cleanup := setupMCPDatabase(t)
-	defer cleanup()
-	const raw = `{"id":"video-123","createtime":1700000000,"contact":{"nickname":"作者"},"objectDesc":{"mediaType":4,"description":"视频标题","media":[{"url":"https://example.test/video","fileSize":5242880,"videoPlayLen":12,"fullUrl":"https://example.test/original","fullFileSize":9437184,"fullWidth":1920,"fullHeight":1080,"spec":[{"fileFormat":"xWT111","width":720,"height":1280,"durationMs":12550,"fileSize":2097152}]}]}}`
-	store := liteapp.NewStore()
-	selected, err := store.PrepareDownload(liteapp.PageDownload{RecordID: "video-123", Raw: raw, FileFormat: "xWT111"}, time.Date(2026, 11, 19, 0, 0, 0, 0, time.Local))
-	if err != nil {
-		t.Fatal(err)
-	}
-	d := NewLocalVideoDownloader(VideoDownloaderDependencies{
-		Config:       &config.Config{DownloadFilenameTemplate: "{date}_{datetime}_{author}_{title}_{duration}_{video_id}_{size}"},
-		DownloadsDir: t.TempDir(), Engine: &fakeVideoDownloadEngine{},
-	})
-	date := time.Unix(1700000000, 0).In(time.Local)
-	want := date.Format("2006-01-02_2006-01-02_15-04-05") + "_作者_视频标题_13s_video-123_2.00 MB_xWT111_720x1280.mp4"
-	result, err := d.DownloadCaptured(context.Background(), *selected, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := filepath.Base(result.RelativePath); got != want {
-		t.Fatalf("filename = %q, want %q", got, want)
-	}
-	original, err := store.PrepareDownload(liteapp.PageDownload{RecordID: "video-123", Raw: raw, FileFormat: "original"}, time.Now())
-	if err != nil || original.Size != 9437184 {
-		t.Fatal("original filename lost its own size")
 	}
 }
 

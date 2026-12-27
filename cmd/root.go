@@ -4,20 +4,18 @@ import (
 	"os"
 	"wx_channel/internal/app"
 	"wx_channel/internal/config"
-	"wx_channel/internal/liteapp"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
 
 var (
-	cfgFile        string
-	port           int
-	dev            string
-	token          string
-	loopbackOnly   bool
-	downloadDir    string
-	liteAppOptions liteapp.Options
+	cfgFile      string
+	port         int
+	dev          string
+	token        string
+	loopbackOnly bool
+	downloadDir  string
 )
 
 var rootCmd = &cobra.Command{
@@ -42,7 +40,6 @@ var rootCmd = &cobra.Command{
 
 		// 创建并运行应用
 		application := app.NewApp(cfg)
-		application.LiteAppOptions = liteAppOptions
 		application.FinderWebReport = finderWebReport
 		application.Run()
 	},
@@ -67,7 +64,6 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(&token, "token", "", "Secret token for API authentication")
 	rootCmd.PersistentFlags().BoolVar(&loopbackOnly, "loopback-only", false, "Bind API and WebSocket server to 127.0.0.1 only")
 	rootCmd.PersistentFlags().StringVar(&downloadDir, "download-dir", "", "Custom downloads directory")
-	rootCmd.Flags().StringVar(&liteAppOptions.DLL, "liteapp-dll", liteapp.DefaultDLL(), "LiteApp 原生 DLL：内置版本默认使用 embedded，也可指定 DLL 绝对路径")
 
 	// 绑定标志到 viper
 	_ = viper.BindPFlag("port", rootCmd.PersistentFlags().Lookup("port"))

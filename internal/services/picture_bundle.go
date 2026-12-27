@@ -17,12 +17,20 @@ import (
 	"wx_channel/internal/utils"
 )
 
-// PictureBundleRequest describes the images and optional background audio to bundle into a ZIP archive.
+// LivePhotoAsset describes the motion video component of a live photo.
+type LivePhotoAsset struct {
+	Index     int    `json:"index"`
+	VideoURL  string `json:"videoUrl"`
+	DecodeKey string `json:"decodeKey,omitempty"`
+}
+
+// PictureBundleRequest describes the images, live photos, and optional background audio to bundle into a ZIP archive.
 type PictureBundleRequest struct {
 	ID            string
 	Title         string
 	Author        string
 	PictureURLs   []string
+	LivePhotos    []LivePhotoAsset
 	MusicURL      string
 	MusicName     string
 	MusicSinger   string
@@ -33,10 +41,11 @@ type PictureBundleRequest struct {
 
 // PictureBundleResult summarizes the created ZIP archive.
 type PictureBundleResult struct {
-	ZipPath    string
-	SizeBytes  int64
-	ImageCount int
-	HasAudio   bool
+	ZipPath        string
+	SizeBytes      int64
+	ImageCount     int
+	LivePhotoCount int
+	HasAudio       bool
 }
 
 // DownloadPictureBundle downloads all images and optional audio into a single ZIP file.
@@ -55,12 +64,23 @@ func DownloadPictureBundle(ctx context.Context, req PictureBundleRequest) (Pictu
 			validPictures = append(validPictures, trimmed)
 		}
 	}
+	validLivePhotos := make([]LivePhotoAsset, 0, len(req.LivePhotos))
+	for _, lp := range req.LivePhotos {
+		trimmed := strings.TrimSpace(lp.VideoURL)
+		if isSupportedMediaURL(trimmed) {
+			validLivePhotos = append(validLivePhotos, LivePhotoAsset{
+				Index:     lp.Index,
+				VideoURL:  trimmed,
+				DecodeKey: strings.TrimSpace(lp.DecodeKey),
+			})
+		}
+	}
 	musicURL := strings.TrimSpace(req.MusicURL)
 	if !isSupportedMediaURL(musicURL) {
 		musicURL = ""
 	}
-	if len(validPictures) == 0 && musicURL == "" {
-		return PictureBundleResult{}, errors.New("no valid picture or audio URLs provided")
+	if len(validPictures) == 0 && len(validLivePhotos) == 0 && musicURL == "" {
+		return PictureBundleResult{}, errors.New("no valid picture, live photo, or audio URLs provided")
 	}
 
 	tmpPath := strings.TrimSpace(req.TempZipPath)
@@ -89,7 +109,7 @@ func DownloadPictureBundle(ctx context.Context, req PictureBundleRequest) (Pictu
 	archive := zip.NewWriter(outFile)
 	client := &http.Client{Timeout: 60 * time.Second}
 
-	totalSteps := len(validPictures)
+	totalSteps := len(validPictures) + len(validLivePhotos)
 	if musicURL != "" {
 		totalSteps++
 	}
@@ -130,6 +150,40 @@ func DownloadPictureBundle(ctx context.Context, req PictureBundleRequest) (Pictu
 		reportStep()
 	}
 
+	livePhotoCount := 0
+	for i, lp := range validLivePhotos {
+		if err := ctx.Err(); err != nil {
+			return PictureBundleResult{}, err
+		}
+		data, contentType, err := fetchBundleAsset(ctx, client, lp.VideoURL)
+		if err != nil {
+			utils.Warn("下载实况照片视频失败，继续打包其他内容 (index=%d): %v", lp.Index, err)
+			completedSteps++
+			reportStep()
+			continue
+		}
+		if lp.DecodeKey != "" {
+			if decrypted, decErr := utils.DecryptBytes(data, lp.DecodeKey); decErr == nil {
+				data = decrypted
+			} else {
+				utils.Warn("解密实况照片视频失败，保留原始数据 (index=%d): %v", lp.Index, decErr)
+			}
+		}
+		idx := lp.Index
+		if idx <= 0 {
+			idx = i + 1
+		}
+		ext := detectVideoExtension(contentType, data)
+		entryName := fmt.Sprintf("live_photos/%0*d%s", digits, idx, ext)
+		if err := writeZipEntry(archive, entryName, data); err != nil {
+			return PictureBundleResult{}, fmt.Errorf("write zip live photo %d: %w", idx, err)
+		}
+		downloadedBytes += int64(len(data))
+		livePhotoCount++
+		completedSteps++
+		reportStep()
+	}
+
 	hasAudio := false
 	audioEntryName := ""
 	if musicURL != "" {
@@ -157,15 +211,16 @@ func DownloadPictureBundle(ctx context.Context, req PictureBundleRequest) (Pictu
 	}
 
 	meta := map[string]any{
-		"id":          req.ID,
-		"title":       req.Title,
-		"author":      req.Author,
-		"imageCount":  imageCount,
-		"hasAudio":    hasAudio,
-		"musicName":   req.MusicName,
-		"musicSinger": req.MusicSinger,
-		"audioFile":   audioEntryName,
-		"bundledAt":   time.Now().Format(time.RFC3339),
+		"id":             req.ID,
+		"title":          req.Title,
+		"author":         req.Author,
+		"imageCount":     imageCount,
+		"livePhotoCount": livePhotoCount,
+		"hasAudio":       hasAudio,
+		"musicName":      req.MusicName,
+		"musicSinger":    req.MusicSinger,
+		"audioFile":      audioEntryName,
+		"bundledAt":      time.Now().Format(time.RFC3339),
 	}
 	if metaBytes, err := json.MarshalIndent(meta, "", "  "); err == nil {
 		_ = writeZipEntry(archive, "info.json", metaBytes)
@@ -194,10 +249,11 @@ func DownloadPictureBundle(ctx context.Context, req PictureBundleRequest) (Pictu
 	}
 
 	return PictureBundleResult{
-		ZipPath:    req.TargetZipPath,
-		SizeBytes:  sizeBytes,
-		ImageCount: imageCount,
-		HasAudio:   hasAudio,
+		ZipPath:        req.TargetZipPath,
+		SizeBytes:      sizeBytes,
+		ImageCount:     imageCount,
+		LivePhotoCount: livePhotoCount,
+		HasAudio:       hasAudio,
 	}, nil
 }
 
@@ -296,4 +352,15 @@ func detectAudioExtension(contentType string, data []byte) string {
 		return ".wav"
 	}
 	return ".mp3"
+}
+
+func detectVideoExtension(contentType string, data []byte) string {
+	ct := strings.ToLower(contentType)
+	if strings.Contains(ct, "quicktime") {
+		return ".mov"
+	}
+	if len(data) >= 12 && string(data[4:8]) == "ftyp" && string(data[8:12]) == "qt  " {
+		return ".mov"
+	}
+	return ".mp4"
 }

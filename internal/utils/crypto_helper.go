@@ -95,6 +95,36 @@ func DecryptFileInPlace(filePath string, key string, decryptorPrefixStr string, 
 	return nil
 }
 
+// DecryptBytes decrypts an in-memory media buffer using the WeChat ISAAC64 key stream.
+func DecryptBytes(data []byte, key string) ([]byte, error) {
+	if len(data) == 0 || key == "" {
+		return data, nil
+	}
+	if looksLikeMediaHeader(data) {
+		return data, nil
+	}
+	seed, err := ParseKey(key)
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse key: %v", err)
+	}
+	prefixLen := 131072
+	if len(data) < prefixLen {
+		prefixLen = len(data)
+	}
+	decryptorPrefix := util.GenerateDecryptorArray(seed, prefixLen)
+	if len(decryptorPrefix) < prefixLen {
+		prefixLen = len(decryptorPrefix)
+	}
+	out := append([]byte(nil), data...)
+	for i := 0; i < prefixLen; i++ {
+		out[i] ^= decryptorPrefix[i]
+	}
+	if err := validateDecryptedVideoHeader(out[:prefixLen]); err != nil {
+		return nil, fmt.Errorf("decrypted header validation failed: %v", err)
+	}
+	return out, nil
+}
+
 // ParseKey parses a key string into uint64 seed
 func ParseKey(key string) (uint64, error) {
 	if seed, err := strconv.ParseUint(key, 10, 64); err == nil {

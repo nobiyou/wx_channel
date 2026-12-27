@@ -21,11 +21,11 @@ func TestReleaseHighlightsMatchCurrentVersion(t *testing.T) {
 
 	joined := strings.Join(releaseHighlights[:], "\n")
 	for _, expected := range []string{
-		"视频号兼容",
-		"配置接入",
-		"备份恢复",
-		"启动检查",
-		"普通版发布",
+		"图文实况",
+		"批量分类",
+		"网页兼容",
+		"启动体验",
+		"图标更新",
 	} {
 		if !strings.Contains(joined, expected) {
 			t.Fatalf("release highlights missing %q", expected)

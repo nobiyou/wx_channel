@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$PackageReleaseDir = '',
     [switch]$IncludeVideoAnalysisPackage,
     [ValidateSet('standard', 'cloud', 'radar')]
@@ -124,31 +124,11 @@ function Invoke-GoWinres {
     throw 'An installed go-winres is required to regenerate the current version resources; no dependencies were downloaded.'
 }
 
-function Ensure-LiteAppNativeDLL {
-    $nativeDllPath = Join-Path $repoRoot '.codex-cache\native-dll-build\wx_channel_liteapp.dll'
-    if (-not (Test-Path -LiteralPath $nativeDllPath -PathType Leaf)) {
-        Write-Host '==> Build native LiteApp DLL' -ForegroundColor Cyan
-        & (Join-Path $PSScriptRoot 'build-liteapp-native.ps1') -OutputDir (Join-Path $repoRoot '.codex-cache\native-dll-build')
-        Assert-LastExitCode -CommandName 'build-liteapp-native.ps1'
-    }
-    $embeddedDir = Join-Path $repoRoot 'internal\liteapp\runtime'
-    if (-not (Test-Path $embeddedDir)) {
-        New-Item -ItemType Directory -Path $embeddedDir -Force | Out-Null
-    }
-    $embeddedDll = Join-Path $embeddedDir 'wx_channel_liteapp.dll'
-    if (-not (Test-Path -LiteralPath $embeddedDll -PathType Leaf) -or
-        ((Get-FileHash -LiteralPath $embeddedDll -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $nativeDllPath -Algorithm SHA256).Hash)) {
-        Copy-Item -LiteralPath $nativeDllPath -Destination $embeddedDll -Force
-    }
-}
-
 function Invoke-GoBuild {
     param(
         [Parameter(Mandatory = $true)]
         [string]$OutputName
     )
-
-    Ensure-LiteAppNativeDLL
 
     Push-Location $repoRoot
     try {
@@ -161,7 +141,7 @@ function Invoke-GoBuild {
         }
         # A release can be built from an exported source snapshot. Do not stamp
         # an unrelated parent checkout's Git state into that executable.
-        go build -buildvcs=false -mod=vendor '-tags=zombiezen_sqlite,liteapp_embedded' "-ldflags=$ldflags" -o $OutputName
+        go build -buildvcs=false -mod=vendor '-tags=zombiezen_sqlite' "-ldflags=$ldflags" -o $OutputName
         Assert-LastExitCode -CommandName ("go build -o " + $OutputName)
     }
     finally {
@@ -218,9 +198,6 @@ allowed_origins:
   - 'https://mp.weixin.qq.com'
 "@
         Write-Utf8File -Path (Join-Path $tempDir 'config.yaml') -Content ($config + "`r`n")
-        $licenses = Join-Path $tempDir 'licenses'
-        New-Item -ItemType Directory -Path $licenses -Force | Out-Null
-        Copy-Item -LiteralPath (Join-Path $repoRoot 'native\third_party\minhook\LICENSE.txt') -Destination (Join-Path $licenses 'MinHook.txt')
         foreach ($mcpExample in @('mcp.json.example', 'mcp.codex.toml.example', 'mcp.dsh.yaml.example')) {
             Copy-Item (Join-Path $repoRoot $mcpExample) $tempDir -Force
         }

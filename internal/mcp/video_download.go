@@ -101,8 +101,8 @@ func (d *LocalVideoDownloader) DownloadPictureBundle(ctx context.Context, record
 	if database.GetDB() == nil {
 		return VideoDownloadResult{}, errors.New("local_database_unavailable: the wx_channel database is not initialized")
 	}
-	if len(record.PictureURLs) == 0 && strings.TrimSpace(record.MusicURL) == "" {
-		return VideoDownloadResult{}, errors.New("download_source_unavailable: no picture or audio URLs available")
+	if len(record.PictureURLs) == 0 && len(record.LivePhotos) == 0 && strings.TrimSpace(record.MusicURL) == "" {
+		return VideoDownloadResult{}, errors.New("download_source_unavailable: no picture, live photo, or audio URLs available")
 	}
 
 	downloadRepo := database.NewDownloadRecordRepository()
@@ -169,11 +169,20 @@ func (d *LocalVideoDownloader) DownloadPictureBundle(ctx context.Context, record
 		return VideoDownloadResult{}, errors.New("download_record_save_failed: cannot create the download record")
 	}
 
+	livePhotos := make([]services.LivePhotoAsset, 0, len(record.LivePhotos))
+	for _, lp := range record.LivePhotos {
+		livePhotos = append(livePhotos, services.LivePhotoAsset{
+			Index:     lp.Index,
+			VideoURL:  lp.VideoURL,
+			DecodeKey: lp.DecodeKey,
+		})
+	}
 	result, bundleErr := services.DownloadPictureBundle(ctx, services.PictureBundleRequest{
 		ID:            recordID,
 		Title:         record.Title,
 		Author:        record.Author,
 		PictureURLs:   record.PictureURLs,
+		LivePhotos:    livePhotos,
 		MusicURL:      record.MusicURL,
 		MusicName:     record.MusicName,
 		MusicSinger:   record.MusicSinger,

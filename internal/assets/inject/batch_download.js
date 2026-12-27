@@ -793,13 +793,16 @@ function __render_batch_video_list__() {
     // 如果是图文，添加图文标签
     else if (video.type === 'picture') {
       var picFiles = Array.isArray(video.files) ? video.files : (video.objectDesc && Array.isArray(video.objectDesc.media) ? video.objectDesc.media : []);
+      var picLiveCount = typeof __wx_channels_extract_live_photos__ === 'function'
+        ? __wx_channels_extract_live_photos__(picFiles).length
+        : picFiles.filter(function (f) { return f && (f.livephoto || f.livePhoto || f.live_photo); }).length;
       var picMusicInfo = video.musicInfo ||
         (video.objectDesc && video.objectDesc.followPostInfo && video.objectDesc.followPostInfo.musicInfo) ||
         (video.objectDesc && video.objectDesc.follow_post_info && video.objectDesc.follow_post_info.music_info) || null;
       var picHasAudio = !!(video.audio_url || (picMusicInfo && (picMusicInfo.mediaStreamingUrl || picMusicInfo.media_streaming_url)));
       var picBadge = document.createElement('span');
       picBadge.style.cssText = 'display:inline-block;margin-left:6px;background:rgba(7,193,96,0.2);color:#07c160;font-size:10px;padding:2px 5px;border-radius:2px;vertical-align:middle;';
-      picBadge.textContent = '图文·' + picFiles.length + '图' + (picHasAudio ? '+音频' : '');
+      picBadge.textContent = '图文·' + picFiles.length + '图' + (picLiveCount > 0 ? '·' + picLiveCount + '实况' : '') + (picHasAudio ? '+音频' : '');
       titleDiv.appendChild(picBadge);
     }
     // 如果是直播且不能下载，添加提示
@@ -982,6 +985,9 @@ async function __batch_download_selected__() {
       if (isPicture) {
         var picFiles = Array.isArray(video.files) ? video.files : (video.objectDesc && Array.isArray(video.objectDesc.media) ? video.objectDesc.media : []);
         var pictureUrls = picFiles.map(function (f) { return f && f.url ? String(f.url).trim() : ''; }).filter(Boolean);
+        var livePhotos = typeof __wx_channels_extract_live_photos__ === 'function'
+          ? __wx_channels_extract_live_photos__(picFiles)
+          : [];
         var musicInfo = video.musicInfo ||
           (video.objectDesc && video.objectDesc.followPostInfo && video.objectDesc.followPostInfo.musicInfo) ||
           (video.objectDesc && video.objectDesc.follow_post_info && video.objectDesc.follow_post_info.music_info) || null;
@@ -997,6 +1003,7 @@ async function __batch_download_selected__() {
           fileFormat: 'zip',
           isPicture: true,
           pictureUrls: pictureUrls,
+          livePhotos: livePhotos,
           audioUrl: audioUrl,
           musicName: musicName,
           musicSinger: musicSinger,

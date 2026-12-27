@@ -9,23 +9,26 @@ import (
 
 	"wx_channel/internal/config"
 	"wx_channel/internal/lifecycle"
-	"wx_channel/internal/liteapp"
 	"wx_channel/pkg/certificate"
 )
 
 const defaultWXClientProcessName = "WeChatAppEx.exe"
 const runtimeCertificateStatusTTL = 15 * time.Second
 
+// NativeCaptureStatus preserves the diagnostics field shape for Web Console compatibility.
+type NativeCaptureStatus struct {
+	State string `json:"state"`
+}
+
 type RuntimeDiagnostics struct {
-	mu                    sync.RWMutex
-	cfg                   *config.Config
-	injection             RuntimeInjectionStatus
-	certificate           RuntimeCertificateStatus
-	certificateTTL        time.Time
+	mu                sync.RWMutex
+	cfg               *config.Config
+	injection         RuntimeInjectionStatus
+	certificate       RuntimeCertificateStatus
+	certificateTTL    time.Time
 	certificateRefreshing bool
-	checkCertificate      func(string) (bool, error)
-	lifecycleProvider     func() lifecycle.Status
-	nativeCaptureProvider func() liteapp.Status
+	checkCertificate  func(string) (bool, error)
+	lifecycleProvider func() lifecycle.Status
 }
 
 type RuntimeDiagnosticsSnapshot struct {
@@ -34,7 +37,7 @@ type RuntimeDiagnosticsSnapshot struct {
 	Injection     RuntimeInjectionStatus   `json:"injection"`
 	Features      RuntimeFeatureStatus     `json:"features"`
 	Lifecycle     lifecycle.Status         `json:"lifecycle"`
-	NativeCapture liteapp.Status           `json:"native_capture"`
+	NativeCapture NativeCaptureStatus      `json:"native_capture"`
 }
 
 type RuntimeProxyStatus struct {
@@ -108,15 +111,6 @@ func (d *RuntimeDiagnostics) SetLifecycleProvider(provider func() lifecycle.Stat
 	d.mu.Unlock()
 }
 
-func (d *RuntimeDiagnostics) SetNativeCaptureProvider(provider func() liteapp.Status) {
-	if d == nil {
-		return
-	}
-	d.mu.Lock()
-	d.nativeCaptureProvider = provider
-	d.mu.Unlock()
-}
-
 func (d *RuntimeDiagnostics) Snapshot() RuntimeDiagnosticsSnapshot {
 	var cfg *config.Config
 	if d != nil {
@@ -148,12 +142,10 @@ func (d *RuntimeDiagnostics) Snapshot() RuntimeDiagnosticsSnapshot {
 		TargetProcess: defaultWXClientProcessName,
 	}
 	var lifecycleProvider func() lifecycle.Status
-	var nativeCaptureProvider func() liteapp.Status
 	if d != nil {
 		d.mu.RLock()
 		injection = d.injection
 		lifecycleProvider = d.lifecycleProvider
-		nativeCaptureProvider = d.nativeCaptureProvider
 		d.mu.RUnlock()
 		if injection.TargetProcess == "" {
 			injection.TargetProcess = defaultWXClientProcessName
@@ -161,10 +153,7 @@ func (d *RuntimeDiagnostics) Snapshot() RuntimeDiagnosticsSnapshot {
 	}
 
 	certStatus := d.certificateStatus()
-	nativeStatus := liteapp.Status{State: "disabled"}
-	if nativeCaptureProvider != nil {
-		nativeStatus = nativeCaptureProvider()
-	}
+	nativeStatus := NativeCaptureStatus{State: "disabled"}
 	lifecycleStatus := lifecycle.Status{State: "disabled"}
 	if lifecycleProvider != nil {
 		if provided := lifecycleProvider(); provided.State != "" {

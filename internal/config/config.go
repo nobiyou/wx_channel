@@ -304,7 +304,7 @@ cloud_secret: ""
 auto_open_channels: %t # 是否自动打开并检查视频号页面
 
 # === 视频号兼容模式（可选）===
-finder_mode: web             # web=默认网页兼容模式(不加载LiteApp DLL)；off/空值=关闭web，启用LiteApp DLL读取通道；status/restore=检查/恢复后退出
+finder_mode: web             # web=启用网页兼容模式；off/空值=保持现状；status/restore=检查/恢复后退出
 finder_config: ""            # 留空自动查找；也可指定 engineConfig.json 的完整路径
 
 # === 设备标识 ===

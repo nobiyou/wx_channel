@@ -28,7 +28,6 @@ import (
 	"wx_channel/internal/finderconfig"
 	"wx_channel/internal/handlers"
 	"wx_channel/internal/lifecycle"
-	"wx_channel/internal/liteapp"
 	mcpserver "wx_channel/internal/mcp"
 	"wx_channel/internal/officialaccount"
 	"wx_channel/internal/router"
@@ -48,7 +47,6 @@ type App struct {
 	Port           int
 	CurrentPageURL  string
 	LogInitMsg      string
-	LiteAppOptions  liteapp.Options
 	FinderWebReport *finderconfig.WebReport
 
 	// 管理器
@@ -292,8 +290,6 @@ func (app *App) Run() {
 	// 初始化新的 API 路由器
 	app.RuntimeDiagnostics = api.NewRuntimeDiagnostics(app.Cfg)
 	app.APIRouter = router.NewAPIRouterWithRuntimeDiagnostics(app.Cfg, app.WSHub, app.Sunny, app.RuntimeDiagnostics)
-	stopNativeCapture := app.startNativeCapture(lifecycleCtx)
-	defer stopNativeCapture()
 	app.Lifecycle = lifecycle.NewDefaultManagerWithAutoOpen(app.WSHub, app.Cfg.AutoOpenChannels)
 	app.RuntimeDiagnostics.SetLifecycleProvider(app.Lifecycle.Snapshot)
 	if app.Cfg.MCPEnabled {

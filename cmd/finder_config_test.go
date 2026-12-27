@@ -9,29 +9,21 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
-	"wx_channel/internal/liteapp"
 )
 
-func finderCommandWithLiteApp(t *testing.T, guard func() error) (*cobra.Command, *bytes.Buffer, *int, *liteapp.Options) {
+func finderCommand(t *testing.T, guard func() error) (*cobra.Command, *bytes.Buffer, *int) {
 	t.Helper()
 	t.Chdir(t.TempDir())
 	t.Setenv("WX_CHANNEL_FINDER_MODE", "")
 	t.Setenv("WX_CHANNEL_FINDER_CONFIG", "")
 	t.Setenv("APPDATA", t.TempDir())
 	started := new(int)
-	liteOpts := &liteapp.Options{DLL: "embedded"}
 	command := &cobra.Command{Use: "test", SilenceUsage: true, SilenceErrors: true, Run: func(*cobra.Command, []string) { *started++ }}
 	command.Flags().String("config", "", "test config path")
-	command.Flags().StringVar(&liteOpts.DLL, "liteapp-dll", "embedded", "test dll flag")
 	output := new(bytes.Buffer)
 	command.SetOut(output)
 	command.SetErr(output)
-	registerFinderFlags(command, guard, liteOpts)
-	return command, output, started, liteOpts
-}
-
-func finderCommand(t *testing.T, guard func() error) (*cobra.Command, *bytes.Buffer, *int) {
-	command, output, started, _ := finderCommandWithLiteApp(t, guard)
+	registerFinderFlags(command, guard)
 	return command, output, started
 }
 
@@ -136,19 +128,17 @@ func finderFixture(t *testing.T) string {
 	return path
 }
 
-func TestFinderFlagsDefaultUsesWebModeWithoutDLLAndOffUsesLiteAppDLL(t *testing.T) {
-	// 默认配置为 web 模式：不加载 LiteApp DLL
-	command, _, started, liteOpts := finderCommandWithLiteApp(t, func() error { return nil })
+func TestFinderFlagsDefaultUsesWebModeAndOffSkipsWeChatInspection(t *testing.T) {
+	command, _, started := finderCommand(t, func() error { return nil })
 	command.SetArgs(nil)
-	if err := command.Execute(); err != nil || *started != 1 || liteOpts.DLL != "" {
-		t.Fatalf("default web startup unexpected: started=%d dll=%q err=%v", *started, liteOpts.DLL, err)
+	if err := command.Execute(); err != nil || *started != 1 {
+		t.Fatalf("default web startup unexpected: started=%d err=%v", *started, err)
 	}
 
-	// 关闭 web（finder_mode: off）：不检查微信配置，启用 LiteApp DLL 通道
-	commandOff, _, startedOff, liteOptsOff := finderCommandWithLiteApp(t, func() error { t.Fatal("off startup inspected WeChat"); return nil })
+	commandOff, _, startedOff := finderCommand(t, func() error { t.Fatal("off startup inspected WeChat"); return nil })
 	commandOff.SetArgs([]string{"--finder-mode", "off"})
-	if err := commandOff.Execute(); err != nil || *startedOff != 1 || liteOptsOff.DLL != "embedded" {
-		t.Fatalf("off startup unexpected: started=%d dll=%q err=%v", *startedOff, liteOptsOff.DLL, err)
+	if err := commandOff.Execute(); err != nil || *startedOff != 1 {
+		t.Fatalf("off startup unexpected: started=%d err=%v", *startedOff, err)
 	}
 }
 
@@ -245,7 +235,7 @@ func TestFinderWebWatcherAllowsCommandErrorToReturnPromptly(t *testing.T) {
 	output := new(bytes.Buffer)
 	command.SetOut(output)
 	command.SetErr(output)
-	registerFinderFlags(command, func() error { return nil }, &liteapp.Options{DLL: "embedded"})
+	registerFinderFlags(command, func() error { return nil })
 	command.SetArgs([]string{"--finder-mode", "web", "--finder-config", path})
 	if err := command.Execute(); !errors.Is(err, appErr) || finderWebReport == nil || !finderWebReport.Enabled {
 		t.Fatal("web watcher changed app errors or did not record report", err, finderWebReport)

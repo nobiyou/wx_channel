@@ -1283,23 +1283,24 @@ func (h *UploadHandler) HandleDownloadPictureBundle(Conn *SunnyNet.HttpConn) boo
 	defer Conn.Request.Body.Close()
 
 	var req struct {
-		VideoID     string   `json:"videoId"`
-		Title       string   `json:"title"`
-		Author      string   `json:"author"`
-		CoverURL    string   `json:"coverUrl"`
-		PictureURLs []string `json:"pictureUrls"`
-		MusicURL    string   `json:"audioUrl"`
-		MusicName   string   `json:"musicName"`
-		MusicSinger string   `json:"musicSinger"`
-		ForceSave   bool     `json:"forceSave"`
+		VideoID     string                    `json:"videoId"`
+		Title       string                    `json:"title"`
+		Author      string                    `json:"author"`
+		CoverURL    string                    `json:"coverUrl"`
+		PictureURLs []string                  `json:"pictureUrls"`
+		LivePhotos  []services.LivePhotoAsset `json:"livePhotos"`
+		MusicURL    string                    `json:"audioUrl"`
+		MusicName   string                    `json:"musicName"`
+		MusicSinger string                    `json:"musicSinger"`
+		ForceSave   bool                      `json:"forceSave"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
 		utils.HandleError(err, "解析download_picture_bundle JSON")
 		h.sendErrorResponse(Conn, err)
 		return true
 	}
-	if len(req.PictureURLs) == 0 && strings.TrimSpace(req.MusicURL) == "" {
-		h.sendErrorResponse(Conn, fmt.Errorf("图文图片与音频URL不能同时为空"))
+	if len(req.PictureURLs) == 0 && len(req.LivePhotos) == 0 && strings.TrimSpace(req.MusicURL) == "" {
+		h.sendErrorResponse(Conn, fmt.Errorf("图文图片、实况照片与音频URL不能同时为空"))
 		return true
 	}
 
@@ -1359,13 +1360,14 @@ func (h *UploadHandler) HandleDownloadPictureBundle(Conn *SunnyNet.HttpConn) boo
 	}
 	tmpPath := utils.BuildTempDownloadPath(zipPath, tmpHint)
 
-	utils.Info("📦 [图文下载] 开始打包下载 | 标题=%s | 图片=%d | 含音频=%t", baseName, len(req.PictureURLs), strings.TrimSpace(req.MusicURL) != "")
+	utils.Info("📦 [图文下载] 开始打包下载 | 标题=%s | 图片=%d | 实况=%d | 含音频=%t", baseName, len(req.PictureURLs), len(req.LivePhotos), strings.TrimSpace(req.MusicURL) != "")
 
 	result, bundleErr := services.DownloadPictureBundle(context.Background(), services.PictureBundleRequest{
 		ID:            req.VideoID,
 		Title:         req.Title,
 		Author:        req.Author,
 		PictureURLs:   req.PictureURLs,
+		LivePhotos:    req.LivePhotos,
 		MusicURL:      req.MusicURL,
 		MusicName:     req.MusicName,
 		MusicSinger:   req.MusicSinger,
@@ -1397,15 +1399,24 @@ func (h *UploadHandler) HandleDownloadPictureBundle(Conn *SunnyNet.HttpConn) boo
 		_ = h.downloadService.Create(record)
 	}
 
-	utils.Info("✓ [图文下载] 打包完成: %s (%.2f MB, %d图, 音频=%t)", relativePath, sizeMB, result.ImageCount, result.HasAudio)
+	utils.Info("✓ [图文下载] 打包完成: %s (%.2f MB, %d图, %d实况, 音频=%t)", relativePath, sizeMB, result.ImageCount, result.LivePhotoCount, result.HasAudio)
+	livePart := ""
+	if result.LivePhotoCount > 0 {
+		livePart = fmt.Sprintf(" · %d张实况", result.LivePhotoCount)
+	}
+	audioPart := ""
+	if result.HasAudio {
+		audioPart = " + 音频"
+	}
 	respBytes, _ := json.Marshal(map[string]interface{}{
-		"success":      true,
-		"path":         result.ZipPath,
-		"relativePath": relativePath,
-		"size":         sizeMB,
-		"imageCount":   result.ImageCount,
-		"hasAudio":     result.HasAudio,
-		"message":      fmt.Sprintf("已保存图文包 (%d张图片%s)", result.ImageCount, map[bool]string{true: " + 音频", false: ""}[result.HasAudio]),
+		"success":        true,
+		"path":           result.ZipPath,
+		"relativePath":   relativePath,
+		"size":           sizeMB,
+		"imageCount":     result.ImageCount,
+		"livePhotoCount": result.LivePhotoCount,
+		"hasAudio":       result.HasAudio,
+		"message":        fmt.Sprintf("已保存图文包 (%d张图片%s%s)", result.ImageCount, livePart, audioPart),
 	})
 	h.sendJSONResponse(Conn, 200, respBytes)
 	return true

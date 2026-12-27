@@ -8,7 +8,6 @@ import (
 
 	"wx_channel/internal/config"
 	"wx_channel/internal/finderconfig"
-	"wx_channel/internal/liteapp"
 	"wx_channel/internal/utils"
 
 	"github.com/spf13/cobra"
@@ -16,13 +15,13 @@ import (
 
 var finderWebReport *finderconfig.WebReport
 
-func init() { registerFinderFlags(rootCmd, finderconfig.EnsureWeChatStopped, &liteAppOptions) }
+func init() { registerFinderFlags(rootCmd, finderconfig.EnsureWeChatStopped) }
 
 // Kept separate from the normal app/config lifecycle: status and restore must
 // not create downloader data, change proxies, or attach to WeChat processes.
-func registerFinderFlags(command *cobra.Command, ensureStopped func() error, liteOpts *liteapp.Options) {
+func registerFinderFlags(command *cobra.Command, ensureStopped func() error) {
 	var mode, path string
-	command.Flags().StringVar(&mode, "finder-mode", "", "覆盖 YAML finder_mode：web=默认网页兼容(不加载LiteApp DLL)，off=关闭web并启用LiteApp DLL，status=只读检查后退出，restore=恢复原开关后退出")
+	command.Flags().StringVar(&mode, "finder-mode", "", "覆盖 YAML finder_mode：web=启用网页兼容，off=保持现状，status=只读检查后退出，restore=恢复原开关后退出")
 	command.Flags().StringVar(&path, "finder-config", "", "覆盖 YAML finder_config：仅处理指定的 engineConfig.json；空值自动查找当前 Windows 用户所有账号和资源版本")
 	run, runE := command.Run, command.RunE
 	command.RunE = func(cmd *cobra.Command, args []string) error {
@@ -43,12 +42,6 @@ func registerFinderFlags(command *cobra.Command, ensureStopped func() error, lit
 		}
 		if activeMode == "" && activePath != "" && cmd.Flags().Changed("finder-config") {
 			return fmt.Errorf("--finder-config 需搭配 --finder-mode status、web 或 restore")
-		}
-		// 仅在关闭 web 模式（off 或 ""）时加载 LiteApp DLL 读取通道；web 模式下默认不加载 DLL。
-		if liteOpts != nil && activeMode == string(finderconfig.Web) {
-			if cmd.Flags().Lookup("liteapp-dll") == nil || !cmd.Flags().Changed("liteapp-dll") {
-				liteOpts.DLL = ""
-			}
 		}
 		finderWebReport = nil
 		if activeMode != "" && activeMode != "off" {

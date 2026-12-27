@@ -80,9 +80,10 @@ type BatchTask struct {
 	DecryptKey   string `json:"decryptKey,omitempty"` // 解密密钥（数据库格式）
 	DurationMs   int64    `json:"durationMs,omitempty"` // 时长毫秒（数据库格式，字段名为duration但类型是int64）
 	Size         int64    `json:"size,omitempty"`       // 大小字节（数据库格式）
-	IsPicture    bool     `json:"isPicture,omitempty"`
-	PictureURLs  []string `json:"pictureUrls,omitempty"`
-	AudioURL     string   `json:"audioUrl,omitempty"`
+	IsPicture    bool                      `json:"isPicture,omitempty"`
+	PictureURLs  []string                  `json:"pictureUrls,omitempty"`
+	LivePhotos   []services.LivePhotoAsset `json:"livePhotos,omitempty"`
+	AudioURL     string                    `json:"audioUrl,omitempty"`
 	MusicName    string   `json:"musicName,omitempty"`
 	MusicSinger  string   `json:"musicSinger,omitempty"`
 	GopeedTaskID string   `json:"-"`
@@ -557,7 +558,7 @@ func (h *BatchHandler) downloadVideo(ctx context.Context, task *BatchTask, downl
 		SizeText:   task.SizeMB,
 	}, includeVideoID, filenameTemplate)
 
-	if task.IsPicture || len(task.PictureURLs) > 0 {
+	if task.IsPicture || len(task.PictureURLs) > 0 || len(task.LivePhotos) > 0 {
 		baseName := strings.TrimSuffix(cleanFilename, filepath.Ext(cleanFilename))
 		zipFilename := utils.EnsureExtension(baseName, ".zip")
 		requiredSuffix := ""
@@ -580,6 +581,7 @@ func (h *BatchHandler) downloadVideo(ctx context.Context, task *BatchTask, downl
 			Title:         task.Title,
 			Author:        task.GetAuthor(),
 			PictureURLs:   task.PictureURLs,
+			LivePhotos:    task.LivePhotos,
 			MusicURL:      task.AudioURL,
 			MusicName:     task.MusicName,
 			MusicSinger:   task.MusicSinger,

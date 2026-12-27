@@ -18,6 +18,9 @@ func TestDownloadPictureBundleCreatesZipWithImagesAndAudio(t *testing.T) {
 		case "/img2":
 			w.Header().Set("Content-Type", "image/png")
 			_, _ = w.Write([]byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 4, 5})
+		case "/lp1":
+			w.Header().Set("Content-Type", "video/mp4")
+			_, _ = w.Write([]byte{0, 0, 0, 24, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 0, 0, 2, 0})
 		case "/bgm":
 			w.Header().Set("Content-Type", "audio/mpeg")
 			_, _ = w.Write([]byte("ID3-audio-payload"))
@@ -33,6 +36,7 @@ func TestDownloadPictureBundleCreatesZipWithImagesAndAudio(t *testing.T) {
 		Title:         "图文标题",
 		Author:        "小橙子听书",
 		PictureURLs:   []string{server.URL + "/img1", server.URL + "/img2"},
+		LivePhotos:    []LivePhotoAsset{{Index: 1, VideoURL: server.URL + "/lp1"}},
 		MusicURL:      server.URL + "/bgm",
 		MusicName:     "时光书屋62的背景声音",
 		MusicSinger:   "时光书屋62",
@@ -41,7 +45,7 @@ func TestDownloadPictureBundleCreatesZipWithImagesAndAudio(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DownloadPictureBundle failed: %v", err)
 	}
-	if result.ImageCount != 2 || !result.HasAudio || result.SizeBytes <= 0 {
+	if result.ImageCount != 2 || result.LivePhotoCount != 1 || !result.HasAudio || result.SizeBytes <= 0 {
 		t.Fatalf("unexpected bundle result: %+v", result)
 	}
 
@@ -58,6 +62,7 @@ func TestDownloadPictureBundleCreatesZipWithImagesAndAudio(t *testing.T) {
 	for _, expected := range []string{
 		"images/01.jpg",
 		"images/02.png",
+		"live_photos/01.mp4",
 		"audio/时光书屋62的背景声音.mp3",
 		"info.json",
 	} {

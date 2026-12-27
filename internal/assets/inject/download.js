@@ -105,7 +105,46 @@ function __wx_channels_prepare_download_filename__(filename, requiredSuffix, ext
   return title + suffix;
 }
 
-/** 下载图文打包（浏览器端兜底：含图片和背景音频） */
+function __wx_channels_extract_live_photos__(files) {
+  var list = Array.isArray(files) ? files : [];
+  var result = [];
+  for (var i = 0; i < list.length; i++) {
+    var f = list[i];
+    if (!f || typeof f !== 'object') continue;
+    var lp = f.livephoto || f.livePhoto || f.live_photo;
+    if (!lp || typeof lp !== 'object') continue;
+    var baseUrl = lp.fullUrl || lp.fullURL || lp.url || lp.videoUrl || lp.video_url || lp.mediaStreamingUrl || lp.media_streaming_url || '';
+    var token = lp.urlToken || lp.url_token || lp.urltoken || '';
+    var videoUrl = typeof __wx_channels_join_video_url_parts__ === 'function'
+      ? __wx_channels_join_video_url_parts__(baseUrl, token)
+      : (String(baseUrl || '') + String(token || ''));
+    if (!videoUrl) {
+      var formats = lp.format_info || lp.formatInfo || lp.spec;
+      if (Array.isArray(formats) && formats.length > 0) {
+        var best = formats[0];
+        for (var j = 1; j < formats.length; j++) {
+          if (formats[j] && Number(formats[j].width || 0) > Number((best && best.width) || 0)) best = formats[j];
+        }
+        if (best) {
+          var bu = best.url || best.videoUrl || '';
+          var bt = best.urlToken || best.url_token || '';
+          videoUrl = typeof __wx_channels_join_video_url_parts__ === 'function'
+            ? __wx_channels_join_video_url_parts__(bu, bt)
+            : (String(bu || '') + String(bt || ''));
+        }
+      }
+    }
+    if (!/^https?:\/\//i.test(String(videoUrl || '').trim())) continue;
+    result.push({
+      index: i + 1,
+      videoUrl: String(videoUrl).trim(),
+      decodeKey: String(lp.decodeKey || lp.decode_key || lp.decryptKey || lp.key || '').trim()
+    });
+  }
+  return result;
+}
+
+/** 下载图文打包（浏览器端兜底：含图片、实况照片和背景音频） */
 async function __wx_channels_download3(profile, filename) {
   console.log("__wx_channels_download3");
   await __wx_load_script("https://res.wx.qq.com/t/wx_fed/cdn_libs/res/FileSaver.min.js");
@@ -130,6 +169,20 @@ async function __wx_channels_download3(profile, filename) {
       folder.file(String(index + 1).padStart(2, '0') + ext, blob);
     });
   });
+
+  var livePhotos = __wx_channels_extract_live_photos__(files);
+  if (livePhotos.length > 0) {
+    var lpFolder = zip.folder("live_photos");
+    livePhotos.forEach(function (lp) {
+      fetchPromises.push(
+        fetch(lp.videoUrl).then(function (response) {
+          return response.blob();
+        }).then(function (blob) {
+          lpFolder.file(String(lp.index).padStart(2, '0') + '.mp4', blob);
+        }).catch(function () {})
+      );
+    });
+  }
 
   var musicInfo = (profile.musicInfo) ||
     (profile.objectDesc && profile.objectDesc.followPostInfo && profile.objectDesc.followPostInfo.musicInfo) ||
@@ -162,6 +215,7 @@ async function __wx_channels_download3(profile, filename) {
 async function __wx_channels_download_picture_bundle_via_backend__(profile, filename) {
   var files = Array.isArray(profile.files) ? profile.files : (profile.objectDesc && Array.isArray(profile.objectDesc.media) ? profile.objectDesc.media : []);
   var pictureUrls = files.map(function (f) { return f && f.url ? String(f.url).trim() : ''; }).filter(Boolean);
+  var livePhotos = __wx_channels_extract_live_photos__(files);
   var musicInfo = profile.musicInfo ||
     (profile.objectDesc && profile.objectDesc.followPostInfo && profile.objectDesc.followPostInfo.musicInfo) ||
     (profile.objectDesc && profile.objectDesc.follow_post_info && profile.objectDesc.follow_post_info.music_info) || null;
@@ -169,8 +223,8 @@ async function __wx_channels_download_picture_bundle_via_backend__(profile, file
   var musicName = profile.musicName || (musicInfo && (musicInfo.name || musicInfo.songName)) || '';
   var musicSinger = (musicInfo && (musicInfo.artist || musicInfo.singer)) || '';
 
-  if (pictureUrls.length === 0 && !audioUrl) {
-    throw new Error('当前图文没有可下载的图片或音频链接');
+  if (pictureUrls.length === 0 && livePhotos.length === 0 && !audioUrl) {
+    throw new Error('当前图文没有可下载的图片、实况照片或音频链接');
   }
 
   var headers = { 'Content-Type': 'application/json' };
@@ -186,6 +240,7 @@ async function __wx_channels_download_picture_bundle_via_backend__(profile, file
       author: profile.nickname || (profile.contact && profile.contact.nickname) || '未知作者',
       coverUrl: profile.thumbUrl || profile.fullThumbUrl || profile.coverUrl || '',
       pictureUrls: pictureUrls,
+      livePhotos: livePhotos,
       audioUrl: audioUrl,
       musicName: musicName,
       musicSinger: musicSinger,
@@ -332,11 +387,12 @@ function __wx_channels_get_best_available_spec__(profile) {
 function __wx_channels_primary_download_label__(profile) {
   if (profile && (profile.type === 'picture' || (profile.objectDesc && profile.objectDesc.mediaType === 2))) {
     var files = Array.isArray(profile.files) ? profile.files : (profile.objectDesc && Array.isArray(profile.objectDesc.media) ? profile.objectDesc.media : []);
+    var livePhotoCount = __wx_channels_extract_live_photos__(files).length;
     var musicInfo = profile.musicInfo ||
       (profile.objectDesc && profile.objectDesc.followPostInfo && profile.objectDesc.followPostInfo.musicInfo) ||
       (profile.objectDesc && profile.objectDesc.follow_post_info && profile.objectDesc.follow_post_info.music_info) || null;
     var hasAudio = !!(profile.audio_url || (musicInfo && (musicInfo.mediaStreamingUrl || musicInfo.media_streaming_url)));
-    return '打包下载图文 (' + files.length + '张图片' + (hasAudio ? ' + 音频' : '') + ')';
+    return '打包下载图文 (' + files.length + '张图片' + (livePhotoCount > 0 ? ' · ' + livePhotoCount + '张实况' : '') + (hasAudio ? ' + 音频' : '') + ')';
   }
   if (__wx_channels_has_true_original__(profile)) return '原始视频';
 

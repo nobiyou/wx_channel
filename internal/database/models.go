@@ -39,9 +39,17 @@ type BrowseRecord struct {
 	MusicName       string    `json:"musicName,omitempty"`
 	MusicSinger     string    `json:"musicSinger,omitempty"`
 	MusicURL        string    `json:"musicUrl,omitempty"`
-	Topics          []string  `json:"topics,omitempty"`
-	MediaType       int64     `json:"mediaType,omitempty"`
-	PictureURLs     []string  `json:"pictureUrls,omitempty"`
+	Topics          []string        `json:"topics,omitempty"`
+	MediaType       int64           `json:"mediaType,omitempty"`
+	PictureURLs     []string        `json:"pictureUrls,omitempty"`
+	LivePhotos      []LivePhotoItem `json:"livePhotos,omitempty"`
+}
+
+// LivePhotoItem represents the motion video paired with a picture feed image.
+type LivePhotoItem struct {
+	Index     int    `json:"index"`
+	VideoURL  string `json:"videoUrl"`
+	DecodeKey string `json:"decodeKey,omitempty"`
 }
 
 // DownloadRecord 表示视频下载记录
