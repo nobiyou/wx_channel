@@ -143,9 +143,15 @@ func loadConfig() *Config {
 
 	// 如果没有显式设置配置文件，则设置搜索路径
 	if viper.ConfigFileUsed() == "" {
-		viper.SetConfigName("config")            // 配置文件名 (不带扩展名)
-		viper.SetConfigType("yaml")              // 如果配置文件没有扩展名，则使用 yaml
-		viper.AddConfigPath(".")                 // 在当前目录查找
+		viper.SetConfigName("config") // 配置文件名 (不带扩展名)
+		viper.SetConfigType("yaml")   // 如果配置文件没有扩展名，则使用 yaml
+		viper.AddConfigPath(".")      // 在当前目录查找
+		if exe, err := os.Executable(); err == nil {
+			exeDir := filepath.Dir(exe)
+			if exeDir != "" && exeDir != "." {
+				viper.AddConfigPath(exeDir) // 在程序安装目录查找
+			}
+		}
 		viper.AddConfigPath("$HOME/.wx_channel") // 在用户主目录查找
 	}
 

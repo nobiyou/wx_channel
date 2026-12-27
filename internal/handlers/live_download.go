@@ -119,7 +119,12 @@ func (h *UploadHandler) HandleDownloadLive(conn *SunnyNet.HttpConn) bool {
 	if cfg != nil {
 		filenameTemplate = cfg.DownloadFilenameTemplate
 	}
-	filename := utils.BuildVideoFilename(utils.VideoFilenameMeta{Title: req.Title, VideoID: videoID, Author: req.Author}, includeID, filenameTemplate)
+	filename := utils.BuildVideoFilename(utils.VideoFilenameMeta{
+		Title:      req.Title,
+		VideoID:    videoID,
+		Author:     req.Author,
+		CreateTime: time.Now(),
+	}, includeID, filenameTemplate)
 	filename = utils.EnsureExtension(filename, ".flv")
 	videoPath := utils.BuildDownloadFilePath(saveDir, filename, "")
 	tmpPath := utils.BuildTempDownloadPath(videoPath, videoID)

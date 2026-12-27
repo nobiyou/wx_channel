@@ -59,6 +59,9 @@ type DownloadVideoRequest struct {
 	Height            int               `json:"height"`       // 视频高度（可选）
 	FileFormat        string            `json:"fileFormat"`   // 文件格式（如 "hd", "sd" 等）
 	ExpectedSize      int64             `json:"expectedSize"` // 原始视频大小提示（字节，可选）
+	Size              int64             `json:"size"`         // 文件大小（字节，可选）
+	DurationMs        int64             `json:"durationMs"`   // 视频时长（毫秒，可选）
+	CreateTime        json.RawMessage   `json:"createTime"`   // 创建/发布时间（Unix秒/毫秒或日期字符串）
 	LikeCount         int64             `json:"likeCount"`
 	CommentCount      int64             `json:"commentCount"`
 	ForwardCount      int64             `json:"forwardCount"`
@@ -1292,6 +1295,7 @@ func (h *UploadHandler) HandleDownloadPictureBundle(Conn *SunnyNet.HttpConn) boo
 		MusicURL    string                    `json:"audioUrl"`
 		MusicName   string                    `json:"musicName"`
 		MusicSinger string                    `json:"musicSinger"`
+		CreateTime  json.RawMessage           `json:"createTime"`
 		ForceSave   bool                      `json:"forceSave"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
@@ -1327,6 +1331,25 @@ func (h *UploadHandler) HandleDownloadPictureBundle(Conn *SunnyNet.HttpConn) boo
 			baseName = utils.CleanFilenameForDownload(req.VideoID)
 		} else {
 			baseName = fmt.Sprintf("picture_%d", time.Now().Unix())
+		}
+	}
+	if cfg := h.getConfig(); cfg != nil && strings.TrimSpace(cfg.DownloadFilenameTemplate) != "" {
+		createTime := parseFlexibleCreateTime(req.CreateTime)
+		if createTime.IsZero() {
+			createTime = time.Now()
+		}
+		includeVideoID := true
+		if settings, sErr := h.settingsRepo.Load(); sErr == nil && settings != nil {
+			includeVideoID = settings.DownloadFilenameWithVideoID
+		}
+		if rendered := utils.RenderFilenameTemplate(utils.VideoFilenameMeta{
+			Title:      req.Title,
+			VideoID:    req.VideoID,
+			Author:     req.Author,
+			CreateTime: createTime,
+		}, cfg.DownloadFilenameTemplate); rendered != "" {
+			_ = includeVideoID
+			baseName = rendered
 		}
 	}
 	zipFilename := utils.EnsureExtension(baseName, ".zip")
@@ -1528,11 +1551,41 @@ func (h *UploadHandler) HandleDownloadVideo(Conn *SunnyNet.HttpConn) bool {
 		filenameTemplate = cfg.DownloadFilenameTemplate
 	}
 
+	createTime := parseFlexibleCreateTime(req.CreateTime)
+	duration := time.Duration(req.DurationMs) * time.Millisecond
+	sizeBytes := req.Size
+	if sizeBytes <= 0 {
+		sizeBytes = req.ExpectedSize
+	}
+	if (createTime.IsZero() || duration <= 0 || sizeBytes <= 0) && req.VideoID != "" && database.GetDB() != nil {
+		if browse, bErr := database.NewBrowseHistoryRepository().GetByID(req.VideoID); bErr == nil && browse != nil {
+			if createTime.IsZero() {
+				if !browse.PublishTime.IsZero() {
+					createTime = browse.PublishTime
+				} else if !browse.BrowseTime.IsZero() {
+					createTime = browse.BrowseTime
+				}
+			}
+			if duration <= 0 && browse.Duration > 0 {
+				duration = time.Duration(browse.Duration) * time.Millisecond
+			}
+			if sizeBytes <= 0 && browse.Size > 0 {
+				sizeBytes = browse.Size
+			}
+		}
+	}
+	if createTime.IsZero() {
+		createTime = time.Now()
+	}
+
 	// 生成文件名：默认仅使用标题；如配置模板，则优先按模板渲染。
 	filename, requiredSuffix := utils.BuildVideoDownloadFilename(utils.VideoFilenameMeta{
-		Title:   req.Title,
-		VideoID: req.VideoID,
-		Author:  req.Author,
+		Title:      req.Title,
+		VideoID:    req.VideoID,
+		Author:     req.Author,
+		Duration:   duration,
+		CreateTime: createTime,
+		SizeBytes:  sizeBytes,
 	}, includeVideoID, filenameTemplate, utils.VideoFilenameQuality{
 		FileFormat: req.FileFormat, Width: req.Width, Height: req.Height, Resolution: req.Resolution,
 	})
@@ -2231,3 +2284,50 @@ func (h *UploadHandler) sendErrorResponse(Conn *SunnyNet.HttpConn, err error) {
 // 而队列系统的 CompleteDownload() 方法使用格式化的文件名（？ 替换为 _），
 // 导致出现重复记录且文件名格式不一致。
 // 现在统一使用队列系统的 CompleteDownload() 方法来创建下载记录。
+
+func parseFlexibleCreateTime(raw json.RawMessage) time.Time {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" || trimmed == "0" || trimmed == `""` {
+		return time.Time{}
+	}
+
+	var strVal string
+	if err := json.Unmarshal(raw, &strVal); err == nil {
+		strVal = strings.TrimSpace(strVal)
+		if strVal == "" || strVal == "0" {
+			return time.Time{}
+		}
+		if numVal, err := strconv.ParseInt(strVal, 10, 64); err == nil {
+			if numVal <= 0 {
+				return time.Time{}
+			}
+			if numVal >= 1e12 {
+				return time.UnixMilli(numVal)
+			}
+			return time.Unix(numVal, 0)
+		}
+		return parseBatchCreateTime(strVal)
+	}
+
+	var numVal int64
+	if err := json.Unmarshal(raw, &numVal); err == nil {
+		if numVal <= 0 {
+			return time.Time{}
+		}
+		if numVal >= 1e12 {
+			return time.UnixMilli(numVal)
+		}
+		return time.Unix(numVal, 0)
+	}
+
+	var floatVal float64
+	if err := json.Unmarshal(raw, &floatVal); err == nil && floatVal > 0 {
+		sec := int64(floatVal)
+		if sec >= 1e12 {
+			return time.UnixMilli(sec)
+		}
+		return time.Unix(sec, 0)
+	}
+
+	return time.Time{}
+}

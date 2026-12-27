@@ -244,6 +244,7 @@ async function __wx_channels_download_picture_bundle_via_backend__(profile, file
       audioUrl: audioUrl,
       musicName: musicName,
       musicSinger: musicSinger,
+      createTime: profile.createtime || profile.createTime || profile.create_time || 0,
       forceSave: false
     })
   });
@@ -606,6 +607,9 @@ async function __wx_channels_download_via_backend__(profile, filename, normalize
     height: normalized.height,
     fileFormat: normalized.fileFormat,
     expectedSize: expectedSize,
+    size: Number(expectedSize || profile.size || 0) || 0,
+    durationMs: Number(profile.duration || 0) || 0,
+    createTime: profile.createtime || profile.createTime || profile.create_time || 0,
     metricsSource: profile.metricsSource || '',
     metricsObservedAt: profile.metricsObservedAt || '',
     metricValues: {

@@ -3,6 +3,8 @@ package config
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 
 	"github.com/spf13/viper"
 )
@@ -30,6 +32,11 @@ func ReadFinderStartup(configFile string) (FinderStartupConfig, error) {
 		settings.SetConfigName("config")
 		settings.SetConfigType("yaml")
 		settings.AddConfigPath(".")
+		if exe, err := os.Executable(); err == nil {
+			if exeDir := filepath.Dir(exe); exeDir != "" && exeDir != "." {
+				settings.AddConfigPath(exeDir)
+			}
+		}
 		settings.AddConfigPath("$HOME/.wx_channel")
 	}
 	if err := settings.ReadInConfig(); err != nil {
