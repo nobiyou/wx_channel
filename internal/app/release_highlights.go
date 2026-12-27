@@ -1,6 +1,6 @@
 package app
 
-const releaseHighlightsVersion = "5.7.25"
+const releaseHighlightsVersion = "5.7.26"
 
 var releaseHighlights = [...]string{
 	"命名修复 - 修复自定义文件名模板 {date}/{datetime} 缺失及安装目录 config.yaml 未生效问题",
