@@ -247,6 +247,11 @@ async function main() {
     };
   };
   await sandbox.__wx_channels_download_via_backend__(profile, 'video', specific);
+  assertEqual(backendRequest.size, 0, 'unknown specific size must not inherit original size');
+  assertEqual(backendRequest.expectedSize, 0, 'specific rendition must not be checked against original size');
+  const sized = normalize(profile, {fileFormat: 'xWT111', width: 720, height: 1280, fileSize: 11 * 1024 * 1024});
+  await sandbox.__wx_channels_download_via_backend__(profile, 'video', sized);
+  assertEqual(backendRequest.size, 11 * 1024 * 1024, 'specific rendition sends its own known size');
   assertEqual(
     backendRequest.videoUrl,
     specific.url,

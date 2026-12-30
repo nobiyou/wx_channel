@@ -176,7 +176,15 @@ func (s *ExportService) enrichDownloadRecordsFromBrowse(records []database.Downl
 
 // exportBrowseRecordsToJSON 将浏览记录导出为 JSON 格式
 func (s *ExportService) exportBrowseRecordsToJSON(records []database.BrowseRecord) ([]byte, error) {
-	data, err := json.MarshalIndent(records, "", "  ")
+	// Keep the existing export scope: additional signed rendition URLs are local download choices.
+	publicRecords := append([]database.BrowseRecord(nil), records...)
+	for i := range publicRecords {
+		publicRecords[i].DownloadOptions = nil
+	}
+	if records != nil && publicRecords == nil {
+		publicRecords = []database.BrowseRecord{}
+	}
+	data, err := json.MarshalIndent(publicRecords, "", "  ")
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal browse records to JSON: %w", err)
 	}

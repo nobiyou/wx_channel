@@ -526,6 +526,11 @@ ALTER TABLE browse_history ADD COLUMN metrics_snapshot TEXT NOT NULL DEFAULT '';
 ALTER TABLE download_records ADD COLUMN metrics_snapshot TEXT NOT NULL DEFAULT '';
 `,
 	},
+	{
+		Version:     22,
+		Description: "Preserve verified browse download rendition choices",
+		Up:          `ALTER TABLE browse_history ADD COLUMN download_options TEXT NOT NULL DEFAULT '[]';`,
+	},
 }
 
 // runMigrations 执行所有待处理的迁移

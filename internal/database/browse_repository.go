@@ -27,15 +27,15 @@ func (r *BrowseHistoryRepository) Create(record *BrowseRecord) error {
 		INSERT INTO browse_history (
 			id, title, author, author_id, duration, size, resolution, cover_url, video_url,
 			decrypt_key, browse_time, like_count, comment_count, fav_count, forward_count, page_url,
-			created_at, updated_at, metrics_snapshot
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			created_at, updated_at, metrics_snapshot, download_options
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`
 	_, err := r.db.Exec(query,
 		record.ID, record.Title, record.Author, record.AuthorID,
 		record.Duration, record.Size, record.Resolution, record.CoverURL, record.VideoURL,
 		record.DecryptKey, record.BrowseTime, record.LikeCount, record.CommentCount,
 		record.FavCount, record.ForwardCount, record.PageURL, record.CreatedAt, record.UpdatedAt,
-		record.MetricsSnapshot,
+		record.MetricsSnapshot, record.DownloadOptions,
 	)
 	if err != nil {
 		return fmt.Errorf("failed to create browse record: %w", err)
@@ -49,7 +49,7 @@ func (r *BrowseHistoryRepository) GetByID(id string) (*BrowseRecord, error) {
 		SELECT id, title, author, author_id, duration, size, COALESCE(resolution, '') as resolution, cover_url, video_url,
 			decrypt_key, browse_time, like_count, comment_count, 
 			COALESCE(fav_count, 0) as fav_count, COALESCE(forward_count, 0) as forward_count, page_url,
-			created_at, updated_at, metrics_snapshot
+			created_at, updated_at, metrics_snapshot, download_options
 		FROM browse_history WHERE id = ?
 	`
 	record := &BrowseRecord{}
@@ -58,7 +58,7 @@ func (r *BrowseHistoryRepository) GetByID(id string) (*BrowseRecord, error) {
 		&record.Duration, &record.Size, &record.Resolution, &record.CoverURL, &record.VideoURL,
 		&record.DecryptKey, &record.BrowseTime, &record.LikeCount, &record.CommentCount,
 		&record.FavCount, &record.ForwardCount, &record.PageURL, &record.CreatedAt, &record.UpdatedAt,
-		&record.MetricsSnapshot,
+		&record.MetricsSnapshot, &record.DownloadOptions,
 	)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -77,14 +77,14 @@ func (r *BrowseHistoryRepository) Update(record *BrowseRecord) error {
 		UPDATE browse_history SET
 			title = ?, author = ?, author_id = ?, duration = ?, size = ?, resolution = ?,
 			cover_url = ?, video_url = ?, decrypt_key = ?, browse_time = ?, like_count = ?,
-			comment_count = ?, fav_count = ?, forward_count = ?, page_url = ?, updated_at = ?, metrics_snapshot = ?
+			comment_count = ?, fav_count = ?, forward_count = ?, page_url = ?, updated_at = ?, metrics_snapshot = ?, download_options = ?
 		WHERE id = ?
 	`
 	result, err := r.db.Exec(query,
 		record.Title, record.Author, record.AuthorID, record.Duration,
 		record.Size, record.Resolution, record.CoverURL, record.VideoURL, record.DecryptKey, record.BrowseTime,
 		record.LikeCount, record.CommentCount, record.FavCount, record.ForwardCount,
-		record.PageURL, record.UpdatedAt, record.MetricsSnapshot, record.ID,
+		record.PageURL, record.UpdatedAt, record.MetricsSnapshot, record.DownloadOptions, record.ID,
 	)
 	if err != nil {
 		return fmt.Errorf("failed to update browse record: %w", err)
@@ -183,7 +183,7 @@ func (r *BrowseHistoryRepository) List(params *PaginationParams) (*PagedResult[B
 		SELECT id, title, author, author_id, duration, size, COALESCE(resolution, '') as resolution, cover_url, video_url,
 			decrypt_key, browse_time, like_count, comment_count, 
 			COALESCE(fav_count, 0) as fav_count, COALESCE(forward_count, 0) as forward_count, page_url,
-			created_at, updated_at
+			created_at, updated_at, download_options
 		FROM browse_history
 		ORDER BY %s %s
 		LIMIT ? OFFSET ?
@@ -202,7 +202,7 @@ func (r *BrowseHistoryRepository) List(params *PaginationParams) (*PagedResult[B
 			&record.ID, &record.Title, &record.Author, &record.AuthorID,
 			&record.Duration, &record.Size, &record.Resolution, &record.CoverURL, &record.VideoURL,
 			&record.DecryptKey, &record.BrowseTime, &record.LikeCount, &record.CommentCount,
-			&record.FavCount, &record.ForwardCount, &record.PageURL, &record.CreatedAt, &record.UpdatedAt,
+			&record.FavCount, &record.ForwardCount, &record.PageURL, &record.CreatedAt, &record.UpdatedAt, &record.DownloadOptions,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("failed to scan browse record: %w", err)
@@ -248,7 +248,7 @@ func (r *BrowseHistoryRepository) Search(query string, params *PaginationParams)
 		SELECT id, title, author, author_id, duration, size, COALESCE(resolution, '') as resolution, cover_url, video_url,
 			decrypt_key, browse_time, like_count, comment_count, 
 			COALESCE(fav_count, 0) as fav_count, COALESCE(forward_count, 0) as forward_count, page_url,
-			created_at, updated_at
+			created_at, updated_at, download_options
 		FROM browse_history
 		WHERE title LIKE ? OR author LIKE ?
 		ORDER BY browse_time DESC
@@ -268,7 +268,7 @@ func (r *BrowseHistoryRepository) Search(query string, params *PaginationParams)
 			&record.ID, &record.Title, &record.Author, &record.AuthorID,
 			&record.Duration, &record.Size, &record.Resolution, &record.CoverURL, &record.VideoURL,
 			&record.DecryptKey, &record.BrowseTime, &record.LikeCount, &record.CommentCount,
-			&record.FavCount, &record.ForwardCount, &record.PageURL, &record.CreatedAt, &record.UpdatedAt,
+			&record.FavCount, &record.ForwardCount, &record.PageURL, &record.CreatedAt, &record.UpdatedAt, &record.DownloadOptions,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("failed to scan browse record: %w", err)
@@ -303,7 +303,7 @@ func (r *BrowseHistoryRepository) GetRecent(limit int) ([]BrowseRecord, error) {
 		SELECT id, title, author, author_id, duration, size, COALESCE(resolution, '') as resolution, cover_url, video_url,
 			decrypt_key, browse_time, like_count, comment_count, 
 			COALESCE(fav_count, 0) as fav_count, COALESCE(forward_count, 0) as forward_count, page_url,
-			created_at, updated_at
+			created_at, updated_at, download_options
 		FROM browse_history
 		ORDER BY browse_time DESC
 		LIMIT ?
@@ -322,7 +322,7 @@ func (r *BrowseHistoryRepository) GetRecent(limit int) ([]BrowseRecord, error) {
 			&record.ID, &record.Title, &record.Author, &record.AuthorID,
 			&record.Duration, &record.Size, &record.Resolution, &record.CoverURL, &record.VideoURL,
 			&record.DecryptKey, &record.BrowseTime, &record.LikeCount, &record.CommentCount,
-			&record.FavCount, &record.ForwardCount, &record.PageURL, &record.CreatedAt, &record.UpdatedAt,
+			&record.FavCount, &record.ForwardCount, &record.PageURL, &record.CreatedAt, &record.UpdatedAt, &record.DownloadOptions,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("failed to scan browse record: %w", err)
@@ -352,7 +352,7 @@ func (r *BrowseHistoryRepository) GetAll() ([]BrowseRecord, error) {
 		SELECT id, title, author, author_id, duration, size, COALESCE(resolution, '') as resolution, cover_url, video_url,
 			decrypt_key, browse_time, like_count, comment_count, 
 			COALESCE(fav_count, 0) as fav_count, COALESCE(forward_count, 0) as forward_count, page_url,
-			created_at, updated_at
+			created_at, updated_at, download_options
 		FROM browse_history
 		ORDER BY browse_time DESC
 	`
@@ -370,7 +370,7 @@ func (r *BrowseHistoryRepository) GetAll() ([]BrowseRecord, error) {
 			&record.ID, &record.Title, &record.Author, &record.AuthorID,
 			&record.Duration, &record.Size, &record.Resolution, &record.CoverURL, &record.VideoURL,
 			&record.DecryptKey, &record.BrowseTime, &record.LikeCount, &record.CommentCount,
-			&record.FavCount, &record.ForwardCount, &record.PageURL, &record.CreatedAt, &record.UpdatedAt,
+			&record.FavCount, &record.ForwardCount, &record.PageURL, &record.CreatedAt, &record.UpdatedAt, &record.DownloadOptions,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("failed to scan browse record: %w", err)
@@ -402,7 +402,7 @@ func (r *BrowseHistoryRepository) GetByIDs(ids []string) ([]BrowseRecord, error)
 		SELECT id, title, author, author_id, duration, size, COALESCE(resolution, '') as resolution, cover_url, video_url,
 			decrypt_key, browse_time, like_count, comment_count, 
 			COALESCE(fav_count, 0) as fav_count, COALESCE(forward_count, 0) as forward_count, page_url,
-			created_at, updated_at
+			created_at, updated_at, download_options
 		FROM browse_history
 		WHERE id IN (%s)
 		ORDER BY browse_time DESC
@@ -421,7 +421,7 @@ func (r *BrowseHistoryRepository) GetByIDs(ids []string) ([]BrowseRecord, error)
 			&record.ID, &record.Title, &record.Author, &record.AuthorID,
 			&record.Duration, &record.Size, &record.Resolution, &record.CoverURL, &record.VideoURL,
 			&record.DecryptKey, &record.BrowseTime, &record.LikeCount, &record.CommentCount,
-			&record.FavCount, &record.ForwardCount, &record.PageURL, &record.CreatedAt, &record.UpdatedAt,
+			&record.FavCount, &record.ForwardCount, &record.PageURL, &record.CreatedAt, &record.UpdatedAt, &record.DownloadOptions,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("failed to scan browse record: %w", err)

@@ -219,7 +219,7 @@ func (h *APIHandler) processVideoData(data map[string]interface{}) {
 	metricsSource, _ := data["metricsSource"].(string)
 	metricsObservedAt, _ := data["metricsObservedAt"].(string)
 	metricsSnapshot := database.CaptureReportedVideoMetrics(data, metricsSource, metricsObservedAt, time.Now())
-	h.saveBrowseRecord(videoID, title, author, authorID, duration, size, coverUrl, url, decryptKey, resolution, fileFormat, likeCount, commentCount, favCount, forwardCount, pageUrl, metricsSnapshot)
+	h.saveBrowseRecord(videoID, title, author, authorID, duration, size, coverUrl, url, decryptKey, resolution, fileFormat, likeCount, commentCount, favCount, forwardCount, pageUrl, metricsSnapshot, buildBrowseDownloadOptions(data, url, size))
 
 	printVideoDetails(data, videoID, title, author, duration, size, resolution, fileFormat, likeCount, commentCount, favCount, forwardCount, metricsSource, metricsObservedAt)
 }
@@ -299,7 +299,7 @@ func videoLocation(data map[string]interface{}) string {
 }
 
 // saveBrowseRecord 保存浏览记录到数据库
-func (h *APIHandler) saveBrowseRecord(videoID, title, author, authorID string, duration, size int64, coverUrl, videoUrl, decryptKey, resolution, fileFormat string, likeCount, commentCount, favCount, forwardCount int64, pageUrl, metricsSnapshot string) {
+func (h *APIHandler) saveBrowseRecord(videoID, title, author, authorID string, duration, size int64, coverUrl, videoUrl, decryptKey, resolution, fileFormat string, likeCount, commentCount, favCount, forwardCount int64, pageUrl, metricsSnapshot string, downloadOptions database.BrowseDownloadOptions) {
 	// 检查数据库是否已初始化
 	db := database.GetDB()
 	if db == nil {
@@ -322,6 +322,7 @@ func (h *APIHandler) saveBrowseRecord(videoID, title, author, authorID string, d
 		Size:            size,
 		Resolution:      resolution,
 		FileFormat:      fileFormat,
+		DownloadOptions: downloadOptions,
 		CoverURL:        coverUrl,
 		VideoURL:        videoUrl,
 		DecryptKey:      decryptKey,

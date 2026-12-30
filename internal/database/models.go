@@ -29,6 +29,8 @@ type BrowseRecord struct {
 	CreatedAt       time.Time `json:"createdAt"`
 	UpdatedAt       time.Time `json:"updatedAt"`
 
+	DownloadOptions BrowseDownloadOptions `json:"downloadOptions,omitempty"`
+
 	// Transient / enriched metadata from LiteApp & Finder APIs
 	NonceID         string    `json:"nonceId,omitempty"`
 	AuthorAvatar    string    `json:"authorAvatar,omitempty"`

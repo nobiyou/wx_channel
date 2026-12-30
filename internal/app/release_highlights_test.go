@@ -16,10 +16,10 @@ func TestReleaseHighlightsMatchCurrentVersion(t *testing.T) {
 		t.Fatalf("release highlights version %s does not match current version %s", releaseHighlightsVersion, version.Current)
 	}
 	expectedHighlights := []string{
-		"命名修复",
-		"图文实况",
-		"批量分类",
-		"网页兼容",
+		"画质选择",
+		"大小修复",
+		"原始校验",
+		"记录兼容",
 	}
 	if len(releaseHighlights) != len(expectedHighlights) {
 		t.Fatalf("release highlights count = %d, want %d", len(releaseHighlights), len(expectedHighlights))

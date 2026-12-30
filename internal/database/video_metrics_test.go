@@ -41,6 +41,10 @@ func TestVideoMetricsMigrationPreservesLegacyRecords(t *testing.T) {
 	if err := runMigrations(); err != nil {
 		t.Fatalf("migration not repeatable: %v", err)
 	}
+	var options BrowseDownloadOptions
+	if err := db.QueryRow("SELECT download_options FROM browse_history WHERE id='old'").Scan(&options); err != nil || len(options) != 0 {
+		t.Fatalf("legacy row invented rendition choices: %+v %v", options, err)
+	}
 	for _, tc := range []struct {
 		table string
 		count int64

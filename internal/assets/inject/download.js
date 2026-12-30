@@ -582,6 +582,13 @@ function __wx_channels_normalize_batch_video_download__(profile) {
   return __wx_channels_normalize_video_download__(profile, spec);
 }
 
+function __wx_channels_get_selected_video_size__(profile, normalized) {
+  if (normalized && normalized.mode === 'specific') {
+    return __wx_channels_parse_video_size__(normalized.spec && normalized.spec.fileSize);
+  }
+  return __wx_channels_get_expected_video_size__(profile);
+}
+
 async function __wx_channels_download_via_backend__(profile, filename, normalized) {
   var authorName = profile.nickname || (profile.contact && profile.contact.nickname) || '未知作者';
   var hasKey = !!(profile.key && profile.key.length > 0);
@@ -607,7 +614,7 @@ async function __wx_channels_download_via_backend__(profile, filename, normalize
     height: normalized.height,
     fileFormat: normalized.fileFormat,
     expectedSize: expectedSize,
-    size: Number(expectedSize || profile.size || 0) || 0,
+    size: __wx_channels_get_selected_video_size__(profile, normalized),
     durationMs: Number(profile.duration || 0) || 0,
     createTime: profile.createtime || profile.createTime || profile.create_time || 0,
     metricsSource: profile.metricsSource || '',

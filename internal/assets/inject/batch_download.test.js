@@ -70,6 +70,32 @@ test('batch polling completion and cancellation remain visible', async () => {
   }
 });
 
+test('batch selected rendition sizes are not taken from the original hint', async () => {
+  const fixture = loadBatch();
+  fixture.sandbox.URL = URL;
+  fixture.sandbox.URLSearchParams = URLSearchParams;
+  vm.runInContext(fs.readFileSync(path.join(__dirname, 'download.js'), 'utf8'), fixture.sandbox);
+  const actual = video('sizes', 'media', {
+    size: 94,
+    media: {url:'https://example.test/video?sign=a%2Fb', fileSize:94},
+    spec: [{fileFormat:'low', bitRate:1, fileSize:11}, {fileFormat:'best', bitRate:2, fileSize:40}]
+  });
+  fixture.manager.setVideos([actual]);
+  fixture.manager.toggleSelect('sizes', true);
+  await fixture.sandbox.__batch_download_selected__();
+  const submitted = fixture.requests[0].videos[0];
+  assert.equal(submitted.fileFormat, 'best');
+  assert.equal(submitted.size, 40);
+  const missing = loadBatch();
+  missing.sandbox.URL = URL;
+  missing.sandbox.URLSearchParams = URLSearchParams;
+  vm.runInContext(fs.readFileSync(path.join(__dirname, 'download.js'), 'utf8'), missing.sandbox);
+  missing.manager.setVideos([{...actual, spec:[{fileFormat:'unknown',bitRate:1}]}]);
+  missing.manager.toggleSelect('sizes',true);
+  await missing.sandbox.__batch_download_selected__();
+  assert.equal(missing.requests[0].videos[0].size, 0);
+});
+
 const ids = items => Array.from(items, item => item.id);
 
 test('profile batch download defaults to videos and separates live replays', () => {

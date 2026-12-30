@@ -1031,6 +1031,10 @@ async function __batch_download_selected__() {
           fileFormat: ''
         };
 
+      var selectedSize = typeof __wx_channels_get_selected_video_size__ === 'function'
+        ? __wx_channels_get_selected_video_size__(video, normalizedDownload)
+        : (normalizedDownload.mode === 'specific' ? Number(normalizedDownload.spec && normalizedDownload.spec.fileSize || 0) : Number(video.size || 0));
+
       return {
         id: video.id || '',
         url: normalizedDownload.url || video.url || '',
@@ -1048,8 +1052,8 @@ async function __batch_download_selected__() {
         height: normalizedDownload.height || 0,
         fileFormat: normalizedDownload.fileFormat || '',
         durationMs: video.duration || 0,
-        size: video.size || 0,
-        sizeMB: __format_batch_size_mb__(video.size || 0),
+        size: selectedSize,
+        sizeMB: __format_batch_size_mb__(selectedSize),
         createTime: __format_batch_create_time__(video.createtime || 0),
         metricsSource: video.metricsSource || '',
         metricsObservedAt: video.metricsObservedAt || '',

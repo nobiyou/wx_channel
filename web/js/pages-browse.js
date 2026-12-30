@@ -122,6 +122,11 @@ function renderBrowseTable() {
             metaItems.push(`<span class="meta-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>${escapeHtml(record.resolution)}</span>`);
         }
 
+        const choices = browseDownloadChoices(record);
+        if (choices.length > 0) {
+            metaItems.push(`<span class="meta-item" title="点击详情可选择画质">${choices[0].fileFormat === 'original' ? '默认原始流' : '默认最高可用画质'}</span>`);
+        }
+
         // 构建互动数据（使用徽章样式）
         const statsItems = [];
         if (record.likeCount !== undefined && record.likeCount !== null && record.likeCount > 0) {
@@ -391,6 +396,7 @@ function renderBrowseDetailPanel(record) {
                 ` : ''}
             </div>
             
+            ${renderBrowseQualitySelector(record)}
             <div class="video-detail-actions">
                 ${record.videoUrl ? `
                 <button class="btn btn-primary" onclick="playBrowseRecordVideo('${escapeHtml(record.id)}')">
@@ -400,7 +406,7 @@ function renderBrowseDetailPanel(record) {
                     在线播放
                 </button>
                 ` : ''}
-                <button class="btn btn-primary" onclick="downloadBrowseRecord('${escapeHtml(record.id)}')">
+                <button class="btn btn-primary" onclick="downloadBrowseRecord('${escapeHtml(record.id)}', document.getElementById('browseQualitySelect')?.value)">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width: 16px; height: 16px;">
                         <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
                         <polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
@@ -634,8 +640,51 @@ async function copyBrowseRecordPageUrl(id) {
 }
 window.copyBrowseRecordPageUrl = copyBrowseRecordPageUrl;
 
+// Only show choices reported by the captured video, never guessed resolutions.
+function browseDownloadChoices(record) {
+    return (Array.isArray(record.downloadOptions) ? record.downloadOptions : []).filter(option =>
+        option && /^[A-Za-z0-9_-]{1,64}$/.test(option.fileFormat || '') && /^https?:\/\//i.test(option.videoUrl || ''));
+}
+
+function renderBrowseQualitySelector(record) {
+    const choices = browseDownloadChoices(record);
+    if (!choices.length) {
+        return '<p class="table-meta">此记录未保存可核验的画质选项；可重新打开视频并刷新浏览记录。直接下载仍使用已保存链接及原始校验。</p>';
+    }
+    const options = choices.map((option, index) => {
+        const label = option.fileFormat === 'original' ? '原始视频' :
+            (index === 0 ? '最高可用画质' : '可用画质') + ' (' + option.fileFormat + ')';
+        return `<option value="${escapeHtml(option.fileFormat)}">${escapeHtml(label + (option.resolution ? ' · ' + option.resolution : '') + (option.size > 0 ? ' · ' + formatBytes(option.size) : ' · 大小未知'))}</option>`;
+    }).join('');
+    return `<label class="table-meta" for="browseQualitySelect">下载画质</label>
+        <select class="form-control" id="browseQualitySelect" aria-label="下载画质">${options}</select>
+        <p class="table-meta">仅显示采集到的规格；原始流校验失败后可手动选择其他可用规格。</p>`;
+}
+
+// The selected URL already contains the server-normalized rendition marker;
+// the queue and batch API preserve it. A selected size must not fall back
+// to the canonical row's size (even when the selected size is unknown).
+function buildBrowseQueueVideo(record, selectedFormat) {
+    const choices = browseDownloadChoices(record);
+    const option = selectedFormat ? choices.find(o => o.fileFormat === selectedFormat) : choices[0];
+    if (selectedFormat && !option) throw new Error('选定画质已不可用，请刷新记录');
+    const videoUrl = option ? option.videoUrl : record.videoUrl;
+    if (!videoUrl) throw new Error('记录没有视频链接，请重新采集');
+    return {
+        videoId: record.id,
+        videoUrl,
+        decryptKey: record.decryptKey || '',
+        coverUrl: record.coverUrl || '',
+        duration: record.duration || 0,
+        resolution: option ? (option.resolution || '') : (record.resolution || parseResolutionFromUrl(record.videoUrl) || ''),
+        title: record.title,
+        author: record.author,
+        size: option ? (Number(option.size) > 0 ? Number(option.size) : 0) : (record.size || 0)
+    };
+}
+
 // Download single record
-async function downloadBrowseRecord(id) {
+async function downloadBrowseRecord(id, selectedFormat) {
     const record = browseState.records.find(r => r.id === id);
     if (!record) {
         showMessage('记录不存在', 'error');
@@ -643,17 +692,7 @@ async function downloadBrowseRecord(id) {
     }
 
     try {
-        await ApiClient.addToQueue([{
-            videoId: record.id,
-            videoUrl: record.videoUrl,
-            decryptKey: record.decryptKey || '',
-            coverUrl: record.coverUrl || '',
-            duration: record.duration || 0,
-            resolution: record.resolution || parseResolutionFromUrl(record.videoUrl) || '',
-            title: record.title,
-            author: record.author,
-            size: record.size || 0
-        }]);
+        await ApiClient.addToQueue([buildBrowseQueueVideo(record, selectedFormat)]);
         showMessage('已添加到下载队列', 'success');
     } catch (e) {
         showMessage('添加失败: ' + e.message, 'error');
@@ -707,19 +746,8 @@ async function downloadSelectedBrowse() {
     }
 
     const selectedRecords = browseState.records.filter(r => browseState.selectedIds.has(r.id));
-    const videos = selectedRecords.map(r => ({
-        videoId: r.id,
-        videoUrl: r.videoUrl,
-        decryptKey: r.decryptKey || '',
-        coverUrl: r.coverUrl || '',
-        duration: r.duration || 0,
-        resolution: r.resolution || parseResolutionFromUrl(r.videoUrl) || '',
-        title: r.title,
-        author: r.author,
-        size: r.size || 0
-    }));
-
     try {
+        const videos = selectedRecords.map(r => buildBrowseQueueVideo(r));
         await ApiClient.addToQueue(videos);
         showMessage(`已将 ${videos.length} 个视频添加到下载队列`, 'success');
         clearBrowseSelection();

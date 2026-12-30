@@ -1554,7 +1554,8 @@ func (h *UploadHandler) HandleDownloadVideo(Conn *SunnyNet.HttpConn) bool {
 	createTime := parseFlexibleCreateTime(req.CreateTime)
 	duration := time.Duration(req.DurationMs) * time.Millisecond
 	sizeBytes := req.Size
-	if sizeBytes <= 0 {
+	originalSizeHint := downloadModeFromRequest(req) == downloadVideoModeOriginal
+	if sizeBytes <= 0 && originalSizeHint {
 		sizeBytes = req.ExpectedSize
 	}
 	if (createTime.IsZero() || duration <= 0 || sizeBytes <= 0) && req.VideoID != "" && database.GetDB() != nil {
@@ -1569,7 +1570,7 @@ func (h *UploadHandler) HandleDownloadVideo(Conn *SunnyNet.HttpConn) bool {
 			if duration <= 0 && browse.Duration > 0 {
 				duration = time.Duration(browse.Duration) * time.Millisecond
 			}
-			if sizeBytes <= 0 && browse.Size > 0 {
+			if originalSizeHint && sizeBytes <= 0 && browse.Size > 0 {
 				sizeBytes = browse.Size
 			}
 		}
