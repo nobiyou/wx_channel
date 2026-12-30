@@ -1,6 +1,9 @@
 package certificate
 
 import (
+	"context"
+	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
@@ -8,6 +11,8 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"time"
+	"unicode/utf16"
 )
 
 type Subject struct {
@@ -23,40 +28,85 @@ type Certificate struct {
 	Subject    Subject
 }
 
-func fetchCertificatesInWindows() ([]Certificate, error) {
+const windowsCertCmdTimeout = 20 * time.Second
+
+func parseWindowsCertLines(stdout string) []Certificate {
 	var certificates []Certificate
-
-	// 尝试从 LocalMachine 获取证书
-	cmd := "Get-ChildItem Cert:\\LocalMachine\\Root | Where-Object {$_.Subject -like '*SunnyNet*' -or $_.Subject -like '*Sunny*'}"
-	ps := exec.Command("powershell.exe", "-Command", cmd)
-	output, err := ps.CombinedOutput()
-	if err == nil && len(output) > 0 {
-		// 如果找到证书，添加一个示例证书
+	for _, rawLine := range strings.Split(stdout, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" {
+			continue
+		}
+		parts := strings.SplitN(line, "|", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		thumbprint := strings.TrimSpace(parts[0])
+		subjectStr := strings.TrimSpace(parts[1])
+		if len(thumbprint) != 40 || strings.IndexFunc(thumbprint, func(r rune) bool { return !strings.ContainsRune("0123456789ABCDEFabcdef", r) }) >= 0 || subjectStr == "" {
+			continue
+		}
+		cn := extractCNFromSubject(subjectStr)
+		if cn == "" {
+			cn = subjectStr
+		}
 		certificates = append(certificates, Certificate{
-			Thumbprint: "SunnyNet",
+			Thumbprint: thumbprint,
 			Subject: Subject{
-				CN: "SunnyNet",
-				O:  "SunnyNet",
+				CN: cn,
+				O:  cn,
 			},
 		})
 	}
+	return certificates
+}
 
-	// 尝试从 CurrentUser 获取证书
-	cmd = "Get-ChildItem Cert:\\CurrentUser\\Root | Where-Object {$_.Subject -like '*SunnyNet*' -or $_.Subject -like '*Sunny*'}"
-	ps = exec.Command("powershell.exe", "-Command", cmd)
-	output, err = ps.CombinedOutput()
-	if err == nil && len(output) > 0 {
-		// 如果找到证书，添加一个示例证书
-		certificates = append(certificates, Certificate{
-			Thumbprint: "SunnyNet",
-			Subject: Subject{
-				CN: "SunnyNet",
-				O:  "SunnyNet",
-			},
-		})
+func extractCNFromSubject(subject string) string {
+	for _, part := range strings.Split(subject, ",") {
+		part = strings.TrimSpace(part)
+		if strings.HasPrefix(strings.ToUpper(part), "CN=") {
+			return strings.TrimSpace(part[3:])
+		}
 	}
+	return ""
+}
 
-	return certificates, nil
+func runWindowsPowerShellStdout(script string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), windowsCertCmdTimeout)
+	defer cancel()
+	wrapped := "$ProgressPreference = 'SilentlyContinue'; $ErrorActionPreference = 'Stop'; try { Import-Module (Join-Path $PSHOME 'Modules\\Microsoft.PowerShell.Security\\Microsoft.PowerShell.Security.psd1') -ErrorAction Stop; " + script + "; exit 0 } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }"
+	encoded := utf16.Encode([]rune(wrapped))
+	buf := make([]byte, len(encoded)*2)
+	for i, ch := range encoded {
+		binary.LittleEndian.PutUint16(buf[i*2:], ch)
+	}
+	// Windows PowerShell parses its native command-line quoting differently
+	// from Go's default Windows quoting. Pass UTF-16LE to keep scripts intact.
+	ps := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", base64.StdEncoding.EncodeToString(buf))
+	output, err := ps.Output()
+	return string(output), err
+}
+
+func fetchCertificatesInWindows() ([]Certificate, error) {
+	script := `Get-ChildItem Cert:\LocalMachine\Root, Cert:\CurrentUser\Root -ErrorAction Stop | Where-Object { $_.Subject -like '*SunnyNet*' -or $_.Subject -like '*Sunny*' } | ForEach-Object { "$($_.Thumbprint)|$($_.Subject)" }`
+	stdout, err := runWindowsPowerShellStdout(script)
+	if err != nil {
+		return nil, err
+	}
+	return parseWindowsCertLines(stdout), nil
+}
+
+// CheckMisplacedCACertificate 检查证书是否被误装到中间证书颁发机构 (CA) 存储中
+func CheckMisplacedCACertificate(certName string) bool {
+	if runtime.GOOS != "windows" {
+		return false
+	}
+	script := fmt.Sprintf(`Get-ChildItem Cert:\CurrentUser\CA, Cert:\LocalMachine\CA -ErrorAction Stop | Where-Object { $_.Subject -like '*%s*' } | ForEach-Object { "$($_.Thumbprint)|$($_.Subject)" }`, certName)
+	stdout, err := runWindowsPowerShellStdout(script)
+	if err != nil {
+		return false
+	}
+	return len(parseWindowsCertLines(stdout)) > 0
 }
 func fetchCertificatesInMacOS() ([]Certificate, error) {
 	cmd := exec.Command("security", "find-certificate", "-a")
@@ -139,19 +189,23 @@ func CheckCertificate(cert_name string) (bool, error) {
 }
 func removeCertificateInWindows(cert_name string) error {
 	// 首先尝试从当前用户存储删除
-	cmd := fmt.Sprintf("Get-ChildItem Cert:\\CurrentUser\\Root | Where-Object {$_.Subject -like '*%s*'} | Remove-Item", cert_name)
-	ps := exec.Command("powershell.exe", "-Command", cmd)
-	output, err := ps.CombinedOutput()
+	ctx1, cancel1 := context.WithTimeout(context.Background(), windowsCertCmdTimeout)
+	defer cancel1()
+	cmd := fmt.Sprintf("Get-ChildItem Cert:\\CurrentUser\\Root -ErrorAction SilentlyContinue | Where-Object {$_.Subject -like '*%s*'} | Remove-Item", cert_name)
+	ps := exec.CommandContext(ctx1, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", cmd)
+	_, err := ps.CombinedOutput()
 	if err == nil {
 		return nil // 成功从当前用户存储删除
 	}
 
 	// 如果当前用户存储删除失败，尝试从系统级存储删除
-	cmd = fmt.Sprintf("Get-ChildItem Cert:\\LocalMachine\\Root | Where-Object {$_.Subject -like '*%s*'} | Remove-Item", cert_name)
-	ps = exec.Command("powershell.exe", "-Command", cmd)
-	output, err = ps.CombinedOutput()
+	ctx2, cancel2 := context.WithTimeout(context.Background(), windowsCertCmdTimeout)
+	defer cancel2()
+	cmd = fmt.Sprintf("Get-ChildItem Cert:\\LocalMachine\\Root -ErrorAction SilentlyContinue | Where-Object {$_.Subject -like '*%s*'} | Remove-Item", cert_name)
+	ps = exec.CommandContext(ctx2, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", cmd)
+	output, err := ps.CombinedOutput()
 	if err != nil {
-		return errors.New(fmt.Sprintf("删除证书时发生错误，%v\n", output))
+		return errors.New(fmt.Sprintf("删除证书时发生错误，%v\n", string(output)))
 	}
 	return nil
 }
@@ -180,36 +234,39 @@ func RemoveCertificate(cert_name string) error {
 	}
 }
 func installCertificateInWindows(cert_data []byte) error {
-	cert_file, err := os.CreateTemp("", "SunnyRoot.cer")
+	cert_file, err := os.CreateTemp("", "SunnyRoot-*.cer")
 	if err != nil {
-		return errors.New(fmt.Sprintf("没有创建证书的权限，%v\n", err.Error()))
+		return fmt.Errorf("没有创建证书的权限，%w", err)
 	}
 	defer os.Remove(cert_file.Name())
 	if _, err := cert_file.Write(cert_data); err != nil {
-		return errors.New(fmt.Sprintf("获取证书失败，%v\n", err.Error()))
+		return fmt.Errorf("写入证书失败，%w", err)
 	}
 	if err := cert_file.Close(); err != nil {
-		return errors.New(fmt.Sprintf("生成证书失败，%v\n", err.Error()))
+		return fmt.Errorf("生成证书失败，%w", err)
 	}
 
-	// 首先尝试安装到当前用户证书存储（不需要管理员权限）
-	cmd := fmt.Sprintf("Import-Certificate -FilePath '%s' -CertStoreLocation Cert:\\CurrentUser\\Root", cert_file.Name())
-	ps := exec.Command("powershell.exe", "-Command", cmd)
-	output, err2 := ps.CombinedOutput()
+	// 1. 优先使用 certutil 静默安装到 LocalMachine\Root（管理员权限下无安全警告弹窗）
+	ctx1, cancel1 := context.WithTimeout(context.Background(), windowsCertCmdTimeout)
+	defer cancel1()
+	out1, err1 := exec.CommandContext(ctx1, "certutil", "-addstore", "-f", "Root", cert_file.Name()).CombinedOutput()
+	if err1 == nil {
+		return nil
+	}
+
+	// 2. 非管理员权限时尝试安装到 CurrentUser\Root（若系统允许交互确认）
+	ctx2, cancel2 := context.WithTimeout(context.Background(), windowsCertCmdTimeout)
+	defer cancel2()
+	out2, err2 := exec.CommandContext(ctx2, "certutil", "-user", "-addstore", "-f", "Root", cert_file.Name()).CombinedOutput()
 	if err2 == nil {
-		return nil // 成功安装到当前用户存储
+		return nil
 	}
 
-	// 如果当前用户存储失败，尝试系统级存储（需要管理员权限）
-	cmd = fmt.Sprintf("Import-Certificate -FilePath '%s' -CertStoreLocation Cert:\\LocalMachine\\Root", cert_file.Name())
-	ps = exec.Command("powershell.exe", "-Command", cmd)
-	output, err2 = ps.CombinedOutput()
-	if err2 != nil {
-		// 提供详细的错误信息和解决方案
-		errorMsg := fmt.Sprintf("证书安装失败！\n\n错误详情：%v\n\n解决方案：\n1. 以管理员身份运行程序\n2. 或者手动安装证书：\n   - 双击证书文件：%s\n   - 选择'安装证书'\n   - 选择'本地计算机'\n   - 选择'将所有的证书都放入下列存储'\n   - 选择'受信任的根证书颁发机构'\n   - 点击'确定'完成安装\n\n3. 或者忽略证书安装，程序仍可正常运行（但HTTPS请求可能失败）", output, cert_file.Name())
-		return errors.New(errorMsg)
-	}
-	return nil
+	return fmt.Errorf(
+		"证书安装失败！\n\nLocalMachine\\Root 错误：%v (%s)\nCurrentUser\\Root 错误：%v (%s)\n\n解决方案：\n1. 请右键「以管理员身份运行」本程序以自动静默安装证书\n2. 或手动安装证书：\n   - 双击证书文件并选择「安装证书」\n   - 选择「本地计算机」→「将所有的证书都放入下列存储」→「受信任的根证书颁发机构」（切勿使用默认自动选择）",
+		err1, strings.TrimSpace(string(out1)),
+		err2, strings.TrimSpace(string(out2)),
+	)
 }
 func installCertificateInMacOS(cert_data []byte) error {
 	cert_file, err := os.CreateTemp("", "SunnyRoot.cer")

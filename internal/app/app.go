@@ -396,19 +396,24 @@ func (app *App) Run() {
 		utils.Warn("程序将继续运行，但HTTPS功能可能受限...")
 		existing = false
 	} else if !existing {
+		if certificate.CheckMisplacedCACertificate("SunnyNet") {
+			utils.Warn("检测到 SunnyNet 证书被安装到了「中间证书颁发机构 (CA)」而非「受信任的根证书颁发机构 (Root)」，HTTPS 拦截将无法生效！")
+		}
 		utils.Info("正在安装证书...")
 		err := certificate.InstallCertificate(assets.CertData)
 		time.Sleep(app.Cfg.CertInstallDelay)
 		if err != nil {
 			utils.HandleError(err, "证书安装")
-			utils.Warn("如需完整功能，请手动安装证书或以管理员身份运行程序。")
+			utils.Warn("如需完整功能，请以管理员身份运行程序，或手动将证书导入「受信任的根证书颁发机构」。")
 
 			if app.FileManager != nil {
 				downloadsDir, err := utils.ResolveDownloadDir(app.Cfg.DownloadsDir)
 				if err == nil {
 					certPath := filepath.Join(downloadsDir, app.Cfg.CertFile)
 					if err := utils.EnsureDir(downloadsDir); err == nil {
-						if err := os.WriteFile(certPath, assets.CertData, 0644); err == nil {
+						if writeErr := os.WriteFile(certPath, assets.CertData, 0644); writeErr != nil {
+							utils.Warn("保存证书文件失败 (%s): %v", certPath, writeErr)
+						} else {
 							utils.Info("证书文件已保存到: %s", certPath)
 						}
 					}
