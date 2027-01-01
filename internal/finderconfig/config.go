@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -30,12 +31,12 @@ type Result struct {
 	Before, After, Changed, HasBackup bool
 }
 
-// Discover covers resource versions and account directories for this Windows
-// user. An explicit target selects one config, including in a custom data dir.
+// Discover checks the Windows AppData tree or the current macOS user's WeChat
+// container. An explicit target selects just one file in either layout.
 func Discover(appData, explicit string) ([]string, error) {
 	if explicit != "" {
 		if !strings.EqualFold(filepath.Base(explicit), "engineConfig.json") {
-			return nil, errors.New("--finder-config 必须指向 engineConfig.json 文件")
+			return nil, errors.New("--finder-config 必须指向 engineConfig.json 文件。自动查找请省略路径，运行 --finder-mode status")
 		}
 		path, err := filepath.Abs(explicit)
 		if err != nil {
@@ -44,6 +45,9 @@ func Discover(appData, explicit string) ([]string, error) {
 		return []string{path}, nil
 	}
 	if appData == "" {
+		if runtime.GOOS == "darwin" {
+			return discoverMacWeChat()
+		}
 		return nil, errors.New("无法确定微信应用数据目录，请用 --finder-config 指定文件")
 	}
 	root := filepath.Join(appData, "Tencent", "xwechat", "radium", "users")
@@ -100,7 +104,10 @@ func Apply(paths []string, mode Mode, ensureStopped func() error) ([]Result, err
 		if err != nil {
 			return nil, err
 		}
-		key := strings.ToLower(absolute)
+		key := absolute
+		if runtime.GOOS == "windows" {
+			key = strings.ToLower(key)
+		}
 		if seen[key] {
 			continue
 		}

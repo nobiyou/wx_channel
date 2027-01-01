@@ -17,6 +17,7 @@ func finderCommand(t *testing.T, guard func() error) (*cobra.Command, *bytes.Buf
 	t.Setenv("WX_CHANNEL_FINDER_MODE", "")
 	t.Setenv("WX_CHANNEL_FINDER_CONFIG", "")
 	t.Setenv("APPDATA", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
 	started := new(int)
 	command := &cobra.Command{Use: "test", SilenceUsage: true, SilenceErrors: true, Run: func(*cobra.Command, []string) { *started++ }}
 	command.Flags().String("config", "", "test config path")
@@ -239,5 +240,14 @@ func TestFinderWebWatcherAllowsCommandErrorToReturnPromptly(t *testing.T) {
 	command.SetArgs([]string{"--finder-mode", "web", "--finder-config", path})
 	if err := command.Execute(); !errors.Is(err, appErr) || finderWebReport == nil || !finderWebReport.Enabled {
 		t.Fatal("web watcher changed app errors or did not record report", err, finderWebReport)
+	}
+}
+
+func TestFinderDirectoryArgumentDoesNotStartService(t *testing.T) {
+	command, _, started := finderCommand(t, func() error { t.Fatal("invalid target tried to write"); return nil })
+	command.SetArgs([]string{"--finder-config", t.TempDir()})
+	err := command.Execute()
+	if err == nil || !strings.Contains(err.Error(), "engineConfig.json") || *started != 0 {
+		t.Fatalf("expected a file path error before startup: err=%v runs=%d", err, *started)
 	}
 }
