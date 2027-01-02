@@ -1,10 +1,10 @@
 package app
 
-const releaseHighlightsVersion = "5.7.28"
+const releaseHighlightsVersion = "5.7.29"
 
 var releaseHighlights = [...]string{
-	"证书检测 - 修复 PowerShell profile 报错造成证书检测假阳性",
-	"安装修复 - Windows 改用 certutil，安装操作设置超时",
-	"位置提醒 - 识别误装到中间证书颁发机构的情况",
-	"错误提示 - 改进权限、手动安装和证书文件保存失败提示",
+	"进程注入 - 修复 Windows 下 tasklist/Wmic 卡死导致无法注入抓包的问题",
+	"macOS 兼容 - 支持 macOS 微信 4.2.x 视频号网页兼容模式 (#170)",
+	"证书修复 - 延续 v5.7.28 证书检测与 certutil 静默安装优化",
+	"命令超时 - 为 Windows 外部命令补充超时与原生 Win32 进程枚举",
 }
