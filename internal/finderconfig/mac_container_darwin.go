@@ -11,7 +11,7 @@ import (
 
 // Unlike filepath.Glob, directory reads surface the macOS privacy error.
 // Only visit account, package and version directories in the LiteApp tree.
-func discoverMacWeChat() ([]string, error) {
+func discoverWithoutAppData() ([]string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil || !filepath.IsAbs(home) {
 		return nil, errors.New("无法确定当前用户的主目录，请用 --finder-config 指定 engineConfig.json")
@@ -66,8 +66,12 @@ func macConfigPaths(home string) ([]string, error) {
 			if err != nil {
 				return nil, err
 			}
-			if info.Mode()&os.ModeSymlink != 0 {
-				return nil, fmt.Errorf("拒绝访问符号链接 %s", target)
+			if part == "engineConfig.json" {
+				if !info.Mode().IsRegular() {
+					return nil, fmt.Errorf("微信配置必须是普通文件: %s", target)
+				}
+			} else if !info.IsDir() {
+				return nil, fmt.Errorf("微信配置路径必须是目录且不能是符号链接: %s", target)
 			}
 			next = append(next, target)
 		}

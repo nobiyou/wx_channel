@@ -2,29 +2,39 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 )
 
 func finderCommand(t *testing.T, guard func() error) (*cobra.Command, *bytes.Buffer, *int) {
 	t.Helper()
+	return finderCommandForOS(t, guard, runtime.GOOS)
+}
+
+func finderCommandForOS(t *testing.T, guard func() error, goos string) (*cobra.Command, *bytes.Buffer, *int) {
+	t.Helper()
 	t.Chdir(t.TempDir())
 	t.Setenv("WX_CHANNEL_FINDER_MODE", "")
 	t.Setenv("WX_CHANNEL_FINDER_CONFIG", "")
 	t.Setenv("APPDATA", t.TempDir())
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", os.Getenv("HOME"))
 	started := new(int)
 	command := &cobra.Command{Use: "test", SilenceUsage: true, SilenceErrors: true, Run: func(*cobra.Command, []string) { *started++ }}
 	command.Flags().String("config", "", "test config path")
 	output := new(bytes.Buffer)
 	command.SetOut(output)
 	command.SetErr(output)
-	registerFinderFlags(command, guard)
+	registerFinderFlagsForOS(command, guard, goos)
 	return command, output, started
 }
 
@@ -243,11 +253,93 @@ func TestFinderWebWatcherAllowsCommandErrorToReturnPromptly(t *testing.T) {
 	}
 }
 
-func TestFinderDirectoryArgumentDoesNotStartService(t *testing.T) {
-	command, _, started := finderCommand(t, func() error { t.Fatal("invalid target tried to write"); return nil })
-	command.SetArgs([]string{"--finder-config", t.TempDir()})
-	err := command.Execute()
-	if err == nil || !strings.Contains(err.Error(), "engineConfig.json") || *started != 0 {
-		t.Fatalf("expected a file path error before startup: err=%v runs=%d", err, *started)
+func finderResource(t *testing.T, root, goos string) string {
+	t.Helper()
+	users := "Tencent/xwechat/radium/users"
+	if goos == "darwin" {
+		users = "Library/Containers/com.tencent.xinWeChat/Data/Documents/app_data/radium/users"
+	}
+	path := filepath.Join(root, users, "acct/xworker/liteapp/local/packages/pkg/engineConfig/15/dist/engineConfig.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"featureSwitch":{"handleFinder":true},"other":"unchanged"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestFinderStatusEntrypoint(t *testing.T) {
+	// Exercise the real Cobra root in a fresh process, including Windows console handling.
+	if os.Getenv("WX_TEST_FINDER_STATUS") == "1" {
+		os.Args = []string{os.Args[0], "--config", "config.yaml", "--finder-mode", "status"}
+		Execute()
+		return
+	}
+	dir, home, appData := t.TempDir(), t.TempDir(), t.TempDir()
+	root := appData
+	if runtime.GOOS == "darwin" {
+		root = home
+	}
+	path := finderResource(t, root, runtime.GOOS)
+	before := contentsForFinderTest(t, path)
+	if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte("finder_mode: web\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestFinderStatusEntrypoint$")
+	child.Dir = dir
+	child.Env = append(os.Environ(), "WX_TEST_FINDER_STATUS=1", "APPDATA="+appData, "HOME="+home,
+		"USERPROFILE="+home, "WX_CHANNEL_FINDER_MODE=", "WX_CHANNEL_FINDER_CONFIG=")
+	out, err := child.CombinedOutput()
+	if err != nil || !bytes.Contains(out, []byte(path)) || !bytes.Contains(out, []byte("handleFinder=true")) {
+		t.Fatalf("status failed: %v, %s", err, out)
+	}
+	if files, err := os.ReadDir(dir); err != nil || len(files) != 1 || contentsForFinderTest(t, path) != before {
+		t.Fatalf("status wrote runtime data or modified configuration: %v, %v", files, err)
+	}
+}
+
+func TestWindowsFinderWebStartup(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		unclosed, changed int
+		wantValue         string
+	}{
+		{"running", 1, 0, `"handleFinder":true`},
+		{"stopped", 0, 1, `"handleFinder":false`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			command, output, started := finderCommandForOS(t, func() error {
+				if tc.unclosed > 0 {
+					return errors.New("微信正在运行")
+				}
+				return nil
+			}, "windows")
+			path := finderResource(t, os.Getenv("APPDATA"), "windows")
+			command.SetArgs([]string{"--finder-mode", "web"})
+			if err := command.Execute(); err != nil || *started != 1 || output.Len() != 0 {
+				t.Fatalf("web startup: err=%v started=%d output=%s", err, *started, output)
+			}
+			report := finderWebReport
+			if report == nil || report.DiscoverErr != nil || len(report.StatusResults) != 1 || report.StatusResults[0].Path != path {
+				t.Fatalf("unexpected APPDATA discovery: %+v", report)
+			}
+			if report.UnclosedCount != tc.unclosed || report.ChangedCount != tc.changed ||
+				!strings.Contains(contentsForFinderTest(t, path), tc.wantValue) {
+				t.Fatalf("unexpected web mode result: %+v", report)
+			}
+		})
+	}
+}
+
+func TestWindowsFinderWebPreservesStartupOnDiscoveryError(t *testing.T) {
+	command, _, started := finderCommandForOS(t, func() error { t.Fatal("invalid target tried to write"); return nil }, "windows")
+	command.SilenceErrors, command.SilenceUsage = false, false
+	command.SetArgs([]string{"--finder-mode", "web", "--finder-config", t.TempDir()})
+	if err := command.Execute(); err != nil || *started != 1 || command.SilenceErrors || command.SilenceUsage ||
+		finderWebReport == nil || finderWebReport.DiscoverErr == nil {
+		t.Fatalf("discovery should remain advisory on Windows: err=%v, report=%+v", err, finderWebReport)
 	}
 }

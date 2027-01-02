@@ -21,6 +21,10 @@ func init() { registerFinderFlags(rootCmd, finderconfig.EnsureWeChatStopped) }
 // Kept separate from the normal app/config lifecycle: status and restore must
 // not create downloader data, change proxies, or attach to WeChat processes.
 func registerFinderFlags(command *cobra.Command, ensureStopped func() error) {
+	registerFinderFlagsForOS(command, ensureStopped, runtime.GOOS)
+}
+
+func registerFinderFlagsForOS(command *cobra.Command, ensureStopped func() error, goos string) {
 	var mode, path string
 	command.Flags().StringVar(&mode, "finder-mode", "", "覆盖 YAML finder_mode：web=启用网页兼容，off=保持现状，status=只读检查后退出，restore=恢复原开关后退出")
 	command.Flags().StringVar(&path, "finder-config", "", "覆盖 YAML finder_config：仅处理指定的 engineConfig.json；留空自动查找 macOS 或 Windows 当前用户的微信账号与资源版本")
@@ -50,16 +54,19 @@ func registerFinderFlags(command *cobra.Command, ensureStopped func() error) {
 				return fmt.Errorf("finder_mode / --finder-mode 仅支持空值、off、status、web、restore")
 			}
 			appData := os.Getenv("APPDATA")
-			if runtime.GOOS == "darwin" {
+			if goos == "darwin" {
 				appData = ""
 			}
 			paths, discoverErr := finderconfig.Discover(appData, activePath)
-			if discoverErr != nil && (activePath != "" || activeMode != string(finderconfig.Web)) {
+			if goos == "darwin" && discoverErr != nil && (activePath != "" || activeMode != string(finderconfig.Web)) {
 				cmd.SilenceUsage = true
 				cmd.SilenceErrors = true // finishCommand prints the error.
 				return discoverErr
 			}
 			if activeMode != string(finderconfig.Web) {
+				if discoverErr != nil {
+					return discoverErr
+				}
 				results, applyErr := finderconfig.Apply(paths, finderconfig.Mode(activeMode), ensureStopped)
 				for _, result := range results {
 					fmt.Fprintf(cmd.OutOrStdout(), "[微信视频号配置] %s | handleFinder=%t → %t | 已修改=%t\n", result.Path, result.Before, result.After, result.Changed)
@@ -113,10 +120,19 @@ func registerFinderFlags(command *cobra.Command, ensureStopped func() error) {
 						utils.LogFileInfo("[微信视频号配置] 巡检自动关闭 LiteApp: %s | handleFinder=%t -> %t | 原始备份: %s",
 							result.Path, result.Before, result.After, result.Backup)
 					}
+					if goos == "darwin" {
+						if err != nil {
+							utils.Warn("[微信视频号配置] 本次已修改 %d 份，后台将重试。%v", len(results), err)
+						} else if len(results) > 0 {
+							utils.Info("[微信视频号配置] 已备份并关闭 %d 份配置的 LiteApp 开关，请重新打开微信验证视频号连接。", len(results))
+						}
+						return
+					}
+					if len(results) > 0 {
+						utils.Info("✓ [微信视频号配置] 检测到微信已退出并自动关闭 %d 份新版 LiteApp 配置，现在可以重新打开微信使用网页模式", len(results))
+					}
 					if err != nil {
-						utils.Warn("[微信视频号配置] 本次已修改 %d 份，后台将重试。%v", len(results), err)
-					} else if len(results) > 0 {
-						utils.Info("[微信视频号配置] 已备份并关闭 %d 份配置的 LiteApp 开关，请重新打开微信验证视频号连接。", len(results))
+						utils.LogFileInfo("[微信视频号配置] 自动巡检等待重试: %v", err)
 					}
 				})
 			}()

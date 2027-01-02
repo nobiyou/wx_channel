@@ -3,7 +3,6 @@ package finderconfig
 import (
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -36,5 +35,3 @@ func checkWeChatProcesses(output []byte, err error) error {
 	}
 	return nil
 }
-
-func replaceFile(from, to string) error { return os.Rename(from, to) }

@@ -148,7 +148,12 @@ func (app *App) logFinderWebStartup() {
 	utils.LogFileInfo("设备标识已确认: %s", app.Cfg.MachineID)
 
 	if report.DiscoverErr != nil {
-		utils.Warn("[微信视频号配置] 无法确认网页模式，%v。助手将在后台重试。", report.DiscoverErr)
+		if runtime.GOOS == "darwin" {
+			utils.Warn("[微信视频号配置] 无法确认网页模式，%v。助手将在后台重试。", report.DiscoverErr)
+			return
+		}
+		utils.LogFileInfo("[微信视频号配置] 发现配置异常: %v", report.DiscoverErr)
+		utils.Info("✓ 网页兼容模式(web)已就绪 (未检测到新版 LiteApp 配置，旧版微信可直接代理使用)")
 		return
 	}
 
@@ -160,10 +165,10 @@ func (app *App) logFinderWebStartup() {
 		merged := make([]finderconfig.Result, 0, len(allResults))
 		appliedByPath := make(map[string]finderconfig.Result, len(report.Results))
 		for _, r := range report.Results {
-			appliedByPath[r.Path] = r
+			appliedByPath[r.PathKey()] = r
 		}
 		for _, r := range allResults {
-			if applied, ok := appliedByPath[r.Path]; ok {
+			if applied, ok := appliedByPath[r.PathKey()]; ok {
 				merged = append(merged, applied)
 			} else {
 				merged = append(merged, r)
@@ -177,6 +182,27 @@ func (app *App) logFinderWebStartup() {
 			r.Path, r.Before, r.After, r.Changed, r.HasBackup, r.Backup)
 	}
 
+	if runtime.GOOS == "darwin" {
+		logDarwinFinderWebStatus(report)
+		return
+	}
+	if report.UnclosedCount > 0 {
+		utils.Warn("[微信视频号配置] 当前为 web 模式，检测到 %d 份微信配置尚未关闭 LiteApp（handleFinder=true）；请完全退出微信，后台每5秒检测并在退出后自动关闭", report.UnclosedCount)
+		return
+	}
+	if report.ApplyErr != nil {
+		utils.LogFileInfo("[微信视频号配置] 应用配置检查返回: %v", report.ApplyErr)
+		utils.Warn("[微信视频号配置] 检查微信配置时出现提示: %v；助手已继续启动", report.ApplyErr)
+		return
+	}
+	if report.ChangedCount > 0 {
+		utils.Info("✓ 网页兼容模式(web)已就绪 | 已自动关闭 %d 份配置的 LiteApp 接管 (共 %d 份，详情见日志)", report.ChangedCount, len(allResults))
+	} else {
+		utils.Info("✓ 网页兼容模式(web)已就绪 | 已核对 %d 份微信配置 (均已关闭 LiteApp)", len(allResults))
+	}
+}
+
+func logDarwinFinderWebStatus(report *finderconfig.WebReport) {
 	if report.ApplyErr != nil {
 		if report.ChangedCount > 0 {
 			utils.Warn("[微信视频号配置] 已修改 %d 份配置，其余配置未完成，%v。助手将在后台重试。", report.ChangedCount, report.ApplyErr)
