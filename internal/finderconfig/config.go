@@ -30,8 +30,11 @@ type Result struct {
 	Before, After, Changed, HasBackup bool
 }
 
-// Discover covers resource versions and account directories for this Windows
-// user. An explicit target selects one config, including in a custom data dir.
+// PathKey matches the platform-specific deduplication used by Apply.
+func (r Result) PathKey() string { return configPathKey(r.Path) }
+
+// Discover checks the Windows AppData tree or the current macOS user's WeChat
+// container. An explicit target selects just one file in either layout.
 func Discover(appData, explicit string) ([]string, error) {
 	if explicit != "" {
 		if !strings.EqualFold(filepath.Base(explicit), "engineConfig.json") {
@@ -44,7 +47,7 @@ func Discover(appData, explicit string) ([]string, error) {
 		return []string{path}, nil
 	}
 	if appData == "" {
-		return nil, errors.New("无法确定微信应用数据目录，请用 --finder-config 指定文件")
+		return discoverWithoutAppData()
 	}
 	root := filepath.Join(appData, "Tencent", "xwechat", "radium", "users")
 	paths, err := filepath.Glob(filepath.Join(root, "*", "xworker", "liteapp", "local", "packages", "*", "engineConfig", "*", "dist", "engineConfig.json"))
@@ -88,9 +91,9 @@ func Apply(paths []string, mode Mode, ensureStopped func() error) ([]Result, err
 		}
 	}
 	type plan struct {
-		result        Result
-		before, after []byte
-		needBackup    bool
+		result         Result
+		before, backup snapshot
+		after          []byte
 	}
 	plans := make([]plan, 0, len(paths))
 	seen := make(map[string]bool)
@@ -100,22 +103,22 @@ func Apply(paths []string, mode Mode, ensureStopped func() error) ([]Result, err
 		if err != nil {
 			return nil, err
 		}
-		key := strings.ToLower(absolute)
+		key := configPathKey(absolute)
 		if seen[key] {
 			continue
 		}
 		seen[key] = true
-		original, err := readConfig(absolute)
+		original, err := readSnapshot(absolute)
 		if err != nil {
 			return nil, err
 		}
-		value, start, end, err := finderValue(original)
+		value, start, end, err := finderValue(original.data)
 		if err != nil {
 			return nil, fmt.Errorf("读取 %s: %w", absolute, err)
 		}
 		p := plan{result: Result{Path: absolute, Before: value, After: value}, before: original}
 		backup := absolute + backupSuffix
-		backupData, err := readConfig(backup)
+		p.backup, err = readSnapshot(backup)
 		if err == nil {
 			p.result.Backup, p.result.HasBackup = backup, true
 		} else if !errors.Is(err, os.ErrNotExist) {
@@ -127,7 +130,7 @@ func Apply(paths []string, mode Mode, ensureStopped func() error) ([]Result, err
 		}
 		var backupValue bool
 		if p.result.HasBackup {
-			backupValue, _, _, err = finderValue(backupData)
+			backupValue, _, _, err = finderValue(p.backup.data)
 			if err != nil {
 				return nil, fmt.Errorf("备份无效，拒绝覆盖或恢复 %s: %w", backup, err)
 			}
@@ -135,8 +138,7 @@ func Apply(paths []string, mode Mode, ensureStopped func() error) ([]Result, err
 		switch mode {
 		case Web:
 			p.result.After = false
-			p.needBackup = value && !p.result.HasBackup
-			if p.needBackup {
+			if value && !p.result.HasBackup {
 				p.result.Backup = backup
 			}
 		case Restore:
@@ -153,7 +155,7 @@ func Apply(paths []string, mode Mode, ensureStopped func() error) ([]Result, err
 			if p.result.After {
 				literal = []byte("true")
 			}
-			p.after = append(append(append([]byte(nil), original[:start]...), literal...), original[end:]...)
+			p.after = append(append(append([]byte(nil), original.data[:start]...), literal...), original.data[end:]...)
 		}
 		plans = append(plans, p)
 	}
@@ -166,39 +168,39 @@ func Apply(paths []string, mode Mode, ensureStopped func() error) ([]Result, err
 			if err := ensureStopped(); err != nil {
 				return results, err
 			}
-			if p.needBackup {
-				if err := saveBackup(p.result.Backup, p.before); err != nil {
-					return results, err
-				}
-				p.result.HasBackup = true
-			}
-			if err := replaceConfig(p.result.Path, p.before, p.after); err != nil {
+			if err := commitConfig(p.result.Path, p.before, p.backup, p.after); err != nil {
 				return results, err
 			}
+			p.result.HasBackup = true
 		}
 		results = append(results, p.result)
 	}
 	return results, nil
 }
 
-func readConfig(path string) ([]byte, error) {
+type snapshot struct {
+	info os.FileInfo
+	data []byte
+}
+
+func readSnapshot(path string) (snapshot, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
-		return nil, fmt.Errorf("读取配置 %s: %w", path, err)
+		return snapshot{}, fmt.Errorf("读取配置 %s: %w", path, err)
 	}
 	if !info.Mode().IsRegular() || info.Size() > maxConfigBytes {
-		return nil, fmt.Errorf("配置必须是普通文件且不超过 1 MiB: %s", path)
+		return snapshot{}, fmt.Errorf("配置必须是普通文件且不超过 1 MiB: %s", path)
 	}
-	file, err := os.Open(path)
+	file, err := openConfig(path, info)
 	if err != nil {
-		return nil, fmt.Errorf("打开配置 %s: %w", path, err)
+		return snapshot{}, fmt.Errorf("打开配置 %s: %w", path, err)
 	}
 	defer file.Close()
 	raw, err := io.ReadAll(io.LimitReader(file, maxConfigBytes+1))
 	if err != nil || len(raw) > maxConfigBytes {
-		return nil, fmt.Errorf("无法完整读取配置或文件过大: %s", path)
+		return snapshot{}, fmt.Errorf("无法完整读取配置或文件过大: %s", path)
 	}
-	return raw, nil
+	return snapshot{info: info, data: raw}, nil
 }
 
 func finderValue(raw []byte) (bool, int, int, error) {
@@ -258,11 +260,7 @@ func objectField(raw []byte, name string) (int, int, error) {
 	return start, end, nil
 }
 
-func saveBackup(path string, original []byte) error {
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		return fmt.Errorf("创建原始备份（不会覆盖已有文件）%s: %w", path, err)
-	}
+func writeBackup(file *os.File, original []byte, path string) error {
 	_, writeErr := file.Write(original)
 	if writeErr == nil {
 		writeErr = file.Sync()
@@ -274,44 +272,17 @@ func saveBackup(path string, original []byte) error {
 	return nil
 }
 
-func replaceConfig(path string, before, after []byte) error {
-	info, err := os.Stat(path)
-	if err != nil {
-		return err
-	}
-	file, err := os.CreateTemp(filepath.Dir(path), ".wx-channel-finder-*")
-	if err != nil {
-		return err
-	}
-	temp := file.Name()
-	defer os.Remove(temp)
+func writeTemp(file *os.File, after []byte, perm os.FileMode) error {
 	_, writeErr := file.Write(after)
 	if writeErr == nil {
-		writeErr = file.Chmod(info.Mode().Perm())
+		writeErr = file.Chmod(perm)
 	}
 	if writeErr == nil {
 		writeErr = file.Sync()
 	}
 	closeErr := file.Close()
 	if err := errors.Join(writeErr, closeErr); err != nil {
-		return fmt.Errorf("准备配置更新 %s: %w", path, err)
-	}
-	current, err := readConfig(path)
-	if err != nil {
-		return err
-	}
-	if !bytes.Equal(current, before) {
-		return fmt.Errorf("配置在检查后已发生变化，拒绝覆盖，请重试: %s", path)
-	}
-	if err := replaceFile(temp, path); err != nil {
-		return fmt.Errorf("替换配置 %s: %w", path, err)
-	}
-	actual, err := readConfig(path)
-	if err != nil {
-		return err
-	}
-	if !bytes.Equal(actual, after) {
-		return fmt.Errorf("配置写入后校验不一致，请检查原始备份: %s", path)
+		return fmt.Errorf("准备配置更新 %s: %w", file.Name(), err)
 	}
 	return nil
 }

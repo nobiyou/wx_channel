@@ -206,12 +206,15 @@ func TestDiscoveryFindsAccountsPackagesAndVersionsWithoutHardcoding(t *testing.T
 
 func TestAtomicWriteDetectsChangedSourceAndPreservesIt(t *testing.T) {
 	path := fixture(t, t.TempDir(), `{"featureSwitch":{"handleFinder":true}}`)
-	before := []byte(contents(t, path))
+	before, err := readSnapshot(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	newer := []byte(`{"featureSwitch":{"handleFinder":true},"new":1}`)
 	if err := os.WriteFile(path, newer, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := replaceConfig(path, before, bytes.Replace(before, []byte("true"), []byte("false"), 1)); err == nil {
+	if err := commitConfig(path, before, snapshot{}, bytes.Replace(before.data, []byte("true"), []byte("false"), 1)); err == nil {
 		t.Fatal("concurrent WeChat update was overwritten")
 	}
 	if contents(t, path) != string(newer) {

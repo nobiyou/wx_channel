@@ -239,7 +239,7 @@ finder_mode: web
 finder_config: ""  # 留空自动查找，也可指定 engineConfig.json 的完整路径
 ```
 
-首次切换前完全退出微信，以管理员权限启动助手，然后重新打开微信视频号。程序会先备份原配置，再将 `featureSwitch.handleFinder` 设为布尔值 `false`。已应用的配置只读核对，后续启动无需重复关闭微信。
+首次切换前完全退出微信。Windows 用户以管理员权限启动助手，macOS 用户按下方步骤操作。程序会先备份原配置，再将 `featureSwitch.handleFinder` 设为布尔值 `false`。已应用的配置只读核对，后续启动无需重复关闭微信。
 
 也可使用启动参数，参数优先于配置文件：
 
@@ -249,7 +249,25 @@ finder_config: ""  # 留空自动查找，也可指定 engineConfig.json 的完�
 .\wx_channel.exe --finder-mode restore  # 先退出微信，恢复原开关后退出
 ```
 
-空值或 `off` 保持现状，不会自动恢复；恢复请使用 `restore`。备份保存在原文件同目录的 `.wx-channel.bak` 文件中，恢复时保留其他配置字段。微信资源更新可能覆盖此开关。已在微信 `4.2.1.11` 验证按钮恢复和视频下载，其他小版本需分别验证。
+空值或 `off` 保持现状，不会自动恢复；恢复请使用 `restore`。备份保存在原文件同目录的 `.wx-channel.bak` 文件中，恢复时保留其他配置字段。微信资源更新可能覆盖此开关。已在 Windows 微信 `4.2.1.11` 验证按钮恢复和视频下载，其他小版本需分别验证。
+
+#### macOS 微信 4.2.x
+
+在 macOS 上，如果视频号可以播放但助手一直显示未连接，可先检查微信是否启用了 LiteApp。以下流程在 Apple Silicon 和微信 4.2.1 上验证过连接。
+
+在仓库根目录用当前登录用户构建并检查。请先确认本地代理证书已配置，微信内置 HTTP 代理指向助手（默认 `127.0.0.1:2025`）。
+
+```bash
+CGO_ENABLED=1 go build -tags=zombiezen_sqlite -o wx_channel_darwin .
+./wx_channel_darwin --finder-mode status
+```
+
+- `status` 只读取当前用户微信容器内各账号和资源版本的配置，不启动服务。需要限定单个文件时，使用 `--finder-config "/完整路径/engineConfig.json"`。
+- 若 macOS 提示 `operation not permitted`，在「系统设置 → 隐私与安全 → 文件与文件夹」中查看启动助手的应用（如 iTerm）右侧的 ⓘ。若有单独的「微信」开关，它允许该应用访问微信数据容器。确认接受该范围后再开启，然后重新运行检查。
+- 如果 `handleFinder=true`，按 ⌘Q 完全退出微信。运行 `./wx_channel_darwin --finder-mode web --loopback-only`，看到 `handleFinder=false` 后手动登录微信并打开视频号。若开关已经是 `false`，可直接启动助手，无需退出微信。
+- 在另一终端运行 `curl --noproxy '*' http://127.0.0.1:2026/api/v1/status`。默认端口下，`data.connected` 为 `true` 表示视频号已接入。`--loopback-only` 仅限制 API 和 WebSocket 的监听地址。
+
+未设置 `finder_mode` 时默认使用 `web`，助手会定期检查新的资源版本。要撤销切换，先停止助手并完全退出微信，再运行 `./wx_channel_darwin --finder-mode restore`。之后用 `--finder-mode off` 启动可跳过配置检查和改写。
 
 ### 环境变量
 
