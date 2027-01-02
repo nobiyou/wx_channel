@@ -3,8 +3,8 @@
 <p align="center">
   <a href="https://github.com/nobiyou/wx_channel/releases"><img src="https://img.shields.io/github/v/release/nobiyou/wx_channel?style=flat-square&label=Version" alt="Release"></a>
   <a href="https://github.com/nobiyou/wx_channel/releases"><img src="https://img.shields.io/github/release-date/nobiyou/wx_channel?style=flat-square&label=Released" alt="Release Date"></a>
-  <img src="https://img.shields.io/badge/Go-1.23+-00ADD8.svg?style=flat-square&logo=go">
-  <img src="https://img.shields.io/badge/Platform-Windows-lightgrey.svg?style=flat-square">
+  <img src="https://img.shields.io/badge/Go-1.24.3+-00ADD8.svg?style=flat-square&logo=go">
+  <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS-lightgrey.svg?style=flat-square">
   <img src="https://img.shields.io/github/license/nobiyou/wx_channel?style=flat-square" alt="License">
   <a href="https://github.com/nobiyou/wx_channel/stargazers"><img src="https://img.shields.io/github/stars/nobiyou/wx_channel?style=flat-square" alt="Stars"></a>
 </p>
@@ -81,33 +81,45 @@
 
 ## 🚀 快速开始
 
-### 三步开始使用
+### 1. 下载适合电脑的版本
+
+打开 [GitHub Releases（最新版本）](https://github.com/nobiyou/wx_channel/releases/latest)，根据系统和 CPU 架构选择下载文件。
+
+| 系统 | 适用设备 | 下载文件（以 v5.7.29 为例） |
+|---|---|---|
+| Windows x64 | 64 位 Windows 电脑 | [标准版 ZIP](https://github.com/nobiyou/wx_channel/releases/download/v5.7.29/wx_channel_v5.7.29.zip) |
+| macOS arm64 | Apple Silicon（M 系列芯片） | [darwin_arm64.tar.gz](https://github.com/nobiyou/wx_channel/releases/download/v5.7.29/wx_channel_v5.7.29_darwin_arm64.tar.gz) |
+| macOS amd64 | Intel 芯片 Mac | [darwin_amd64.tar.gz](https://github.com/nobiyou/wx_channel/releases/download/v5.7.29/wx_channel_v5.7.29_darwin_amd64.tar.gz) |
+
+> Mac 用户可以在苹果菜单 →「关于本机」查看芯片型号，或在终端执行 `uname -m`。出现 `arm64` 请选择 ARM64；Intel Mac 请选择 AMD64。macOS 两种架构均已发布构建包，Apple Silicon + 微信 4.2.1 已完成实机验证；Intel Mac 及其他微信小版本尚需进一步实机验证。
+
+### 2. 启动与配置
+
+#### Windows
+
+1. 将 ZIP 解压到独立目录，首次运行建议以管理员身份启动解压目录中的主程序（`.exe` 文件）。
+2. 首次运行按程序提示配置本地代理证书。若自动安装失败，参考[安装指南](docs/INSTALLATION.md)。
+3. 打开微信视频号。如果没有下载按钮，请参考下方「微信 4.2.x 没有下载按钮」。
+
+#### macOS
+
+当前发布形式为包含命令行程序、配置示例和 README 的 `.tar.gz` 压缩包，不是 `.dmg` 或 `.app` 安装器。预编译版无需安装 Go 或自行编译。
+
+在终端进入压缩包所在目录，解压至独立的新目录（以下为 Apple Silicon 示例，Intel Mac 将文件名中的 `arm64` 换为 `amd64`）：
 
 ```bash
-# 1️⃣ 下载程序
-# 访问 https://github.com/nobiyou/wx_channel/releases 下载最新版本
-
-# 2️⃣ 启动程序
-wx_channel.exe
-
-# 3️⃣ 打开视频号页面，点击下载按钮
-# 就这么简单！
+mkdir -p wx_channel-mac
+tar -xzf wx_channel_v5.7.29_darwin_arm64.tar.gz -C wx_channel-mac
+cd wx_channel-mac
+chmod +x wx_channel
+./wx_channel --finder-mode status
 ```
 
-### 详细步骤
+随后按照下方 [macOS 微信 4.2.x](#macos-微信-42x) 小节完成本地代理、证书与兼容模式配置。建议仅使用官方发布页取得的程序，不要关闭系统安全保护。
 
-1. **下载并启动**
-   - 从 [Releases](https://github.com/nobiyou/wx_channel/releases) 下载最新版本
-   - 解压后双击 `wx_channel.exe` 启动
+### 3. 开始使用
 
-2. **安装证书**（首次使用）
-   - 程序会自动尝试安装证书
-   - 如果失败，手动安装 `downloads/SunnyRoot.cer`
-
-3. **开始下载**
-   - 打开微信视频号页面
-   - 页面会自动注入下载按钮
-   - 点击按钮即可下载
+打开微信视频号；连接成功且页面显示下载入口后，即可使用。也可在浏览器访问本地 Web 控制台：`http://localhost:2025/console`（默认端口）。
 
 📖 **详细教程**：[使用文档](docs/README.md) | [开发文档](dev-docs/README.md) | [更新日志](CHANGELOG.md)
 
@@ -193,22 +205,36 @@ wx_channel.exe
 
 ### 方式一：下载预编译版本（推荐）
 
-1. 访问 [GitHub Releases](https://github.com/nobiyou/wx_channel/releases)
-2. 下载最新版本的 `wx_channel.exe`
-3. 解压后直接运行
+参照上方 [快速开始](#-快速开始)，从 [GitHub Releases](https://github.com/nobiyou/wx_channel/releases/latest) 下载对应系统的文件。
+
+- **Windows x64**：提供标准版、Cloud 版和 Radar 版。
+- **macOS**：提供 Apple Silicon（arm64）和 Intel（amd64）两个架构的命令行程序压缩包。
+- **校验文件**：Windows 使用 `SHA256SUMS.txt`，macOS 使用 `SHA256SUMS_darwin.txt`。下载后可核对 SHA-256 校验值。
+
+macOS 用户如下载了两个架构压缩包及校验文件，可在同一目录运行：
+
+```bash
+shasum -a 256 -c SHA256SUMS_darwin.txt
+```
+
+若只下载其中一个压缩包，可运行 `shasum -a 256 wx_channel_v5.7.29_darwin_arm64.tar.gz`（Intel Mac 替换为实际的 amd64 文件名），与校验文件中对应文件的值进行比对。
 
 ### 方式二：从源码编译
 
+Go 版本要求以 [go.mod](go.mod) 为准（目前为 Go 1.24.3）。
+
 ```bash
-# 克隆仓库
 git clone https://github.com/nobiyou/wx_channel.git
 cd wx_channel
 
-# 基本编译
-go build -tags=zombiezen_sqlite -o wx_channel.exe
+# Windows
+go build -tags=zombiezen_sqlite -ldflags="-s -w" -o wx_channel.exe
+```
 
-# 优化体积编译（推荐）
-go build -tags=zombiezen_sqlite -ldflags="-s -w" -o wx_channel_mini.exe
+macOS 需要适用的 C 编译工具链（例如 Xcode Command Line Tools），使用当前登录用户构建：
+
+```bash
+CGO_ENABLED=1 go build -tags=zombiezen_sqlite -ldflags="-s -w" -o wx_channel .
 ```
 
 `zombiezen_sqlite` 使用下载引擎支持的纯 Go SQLite 实现，避免与应用数据库重复链接 C SQLite。使用 GCC 15 或更新版本时，将 `CGO_CFLAGS` 设为 `-O2 -g -std=gnu11`，与 CI 的 C 标准一致。
@@ -218,6 +244,8 @@ go build -tags=zombiezen_sqlite -ldflags="-s -w" -o wx_channel_mini.exe
 ## ⚙️ 配置选项
 
 ### 基础配置
+
+以下以 Windows 为例。macOS 用户将命令中的 `wx_channel.exe` 替换为 `./wx_channel`（卸载证书请以当前平台提示为准）。
 
 ```bash
 # 修改代理端口
@@ -255,19 +283,20 @@ finder_config: ""  # 留空自动查找，也可指定 engineConfig.json 的完�
 
 在 macOS 上，如果视频号可以播放但助手一直显示未连接，可先检查微信是否启用了 LiteApp。以下流程在 Apple Silicon 和微信 4.2.1 上验证过连接。
 
-在仓库根目录用当前登录用户构建并检查。请先确认本地代理证书已配置，微信内置 HTTP 代理指向助手（默认 `127.0.0.1:2025`）。
+使用已解压的预编译程序（源码用户也可按上方编译命令生成 `wx_channel`）。请按程序提示确认本地代理证书已经正确配置；在微信的内置网络代理设置中，将 HTTP 代理指向助手（默认 `127.0.0.1:2025`），不要为此修改全局系统代理。
+
+在程序所在目录运行：
 
 ```bash
-CGO_ENABLED=1 go build -tags=zombiezen_sqlite -o wx_channel_darwin .
-./wx_channel_darwin --finder-mode status
+./wx_channel --finder-mode status
 ```
 
 - `status` 只读取当前用户微信容器内各账号和资源版本的配置，不启动服务。需要限定单个文件时，使用 `--finder-config "/完整路径/engineConfig.json"`。
 - 若 macOS 提示 `operation not permitted`，在「系统设置 → 隐私与安全 → 文件与文件夹」中查看启动助手的应用（如 iTerm）右侧的 ⓘ。若有单独的「微信」开关，它允许该应用访问微信数据容器。确认接受该范围后再开启，然后重新运行检查。
-- 如果 `handleFinder=true`，按 ⌘Q 完全退出微信。运行 `./wx_channel_darwin --finder-mode web --loopback-only`，看到 `handleFinder=false` 后手动登录微信并打开视频号。若开关已经是 `false`，可直接启动助手，无需退出微信。
+- 如果 `handleFinder=true`，按 ⌘Q 完全退出微信。运行 `./wx_channel --finder-mode web --loopback-only`，看到 `handleFinder=false` 后手动登录微信并打开视频号。若开关已经是 `false`，可直接运行同一启动命令，无需退出微信。
 - 在另一终端运行 `curl --noproxy '*' http://127.0.0.1:2026/api/v1/status`。默认端口下，`data.connected` 为 `true` 表示视频号已接入。`--loopback-only` 仅限制 API 和 WebSocket 的监听地址。
 
-未设置 `finder_mode` 时默认使用 `web`，助手会定期检查新的资源版本。要撤销切换，先停止助手并完全退出微信，再运行 `./wx_channel_darwin --finder-mode restore`。之后用 `--finder-mode off` 启动可跳过配置检查和改写。
+未设置 `finder_mode` 时默认使用 `web`，助手会定期检查新的资源版本。要撤销切换，先停止助手并完全退出微信，再运行 `./wx_channel --finder-mode restore`。之后用 `--finder-mode off` 启动可跳过配置检查和改写。
 
 ### 环境变量
 
@@ -329,19 +358,16 @@ WX_CHANNEL_DOWNLOAD_TIMEOUT=30
 
 ---
 
-## 🎉 最新版本 v5.7.22
+## 🎉 版本更新
 
-### 🚀 核心升级（v5.7.22）
+### v5.7.29（2027-01-02）
 
-本次版本提供微信视频号网页兼容模式，并补齐配置、备份恢复与重复启动检查：
+- **Windows 启动修复**：改用原生进程枚举，移除阻塞式 Wmic 调用，减少部分 Windows 11 环境因系统命令卡死导致无法正常启动的问题。
+- **macOS 4.2.x 兼容模式**：新增微信容器内配置文件查找、安全写入和恢复检查，支持通过本地网页兼容模式连接视频号。
+- **macOS 双架构发布**：同时提供 arm64（Apple Silicon）和 amd64（Intel）预编译压缩包，以及独立 SHA-256 校验文件。
+- **兼容性说明**：Apple Silicon + 微信 4.2.1 已有实机测试；Intel Mac 构建已发布，实机验证仍待补充。
 
-- **网页兼容**：通过 `finder_mode: web` 或 `--finder-mode web` 关闭 LiteApp 接管，尝试恢复旧网页路径及下载按钮。
-- **配置可见**：发布包附带 `config.yaml`，示例配置同步展示 `finder_mode` 和 `finder_config`，启动参数优先。
-- **备份恢复**：修改前保存原配置，支持只读检查与恢复原开关，保留其他字段。
-- **重复启动**：已应用的配置只读核对；需要改写时要求先完全退出微信。
-- **普通版交付**：本次仅提供 Windows x64 普通版，内嵌原生 DLL，无需安装 Python 或 Frida。
-
-升级后退出旧程序，启动新版本并重新打开视频号页面。完整说明见 [更新日志](CHANGELOG.md)。
+查看 [最新版本](https://github.com/nobiyou/wx_channel/releases/latest) | [完整更新日志](CHANGELOG.md) | [v5.7.29 发布说明](https://github.com/nobiyou/wx_channel/releases/tag/v5.7.29)。
 
 ### ✨ 主要特性
 
