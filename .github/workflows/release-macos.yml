@@ -1,0 +1,106 @@
+name: Release macOS
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and upload (e.g. v5.7.29). Leave empty to use current ref or latest tag."
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    name: Build macOS (arm64 & amd64)
+    runs-on: macos-latest
+    env:
+      CGO_ENABLED: "1"
+      GOTOOLCHAIN: local
+      GOFLAGS: -tags=zombiezen_sqlite
+    steps:
+      - name: Determine release tag
+        id: meta
+        run: |
+          TAG="${{ inputs.tag }}"
+          if [ -z "$TAG" ] && [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            TAG="${{ github.ref_name }}"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.meta.outputs.tag != '' && steps.meta.outputs.tag || github.ref }}
+
+      - name: Resolve fallback tag if still empty
+        id: resolve
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          if [ -z "$TAG" ]; then
+            TAG="$(git describe --tags --abbrev=0 2>/dev/null || echo dev)"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Build darwin/arm64
+        env:
+          GOOS: darwin
+          GOARCH: arm64
+          CGO_CFLAGS: -O2 -g -std=gnu11
+        run: |
+          mkdir -p dist/arm64
+          go build -mod=readonly -ldflags="-w -s" -o dist/arm64/wx_channel .
+          cp config.yaml.example README.md dist/arm64/
+          tar -czf "wx_channel_${{ steps.resolve.outputs.tag }}_darwin_arm64.tar.gz" -C dist/arm64 .
+
+      - name: Build darwin/amd64
+        env:
+          GOOS: darwin
+          GOARCH: amd64
+          CGO_CFLAGS: -O2 -g -std=gnu11 -arch x86_64
+          CGO_LDFLAGS: -arch x86_64
+        run: |
+          mkdir -p dist/amd64
+          go build -mod=readonly -ldflags="-w -s" -o dist/amd64/wx_channel .
+          cp config.yaml.example README.md dist/amd64/
+          tar -czf "wx_channel_${{ steps.resolve.outputs.tag }}_darwin_amd64.tar.gz" -C dist/amd64 .
+
+      - name: Generate macOS SHA256SUMS
+        run: |
+          shasum -a 256 \
+            "wx_channel_${{ steps.resolve.outputs.tag }}_darwin_arm64.tar.gz" \
+            "wx_channel_${{ steps.resolve.outputs.tag }}_darwin_amd64.tar.gz" \
+            > SHA256SUMS_darwin.txt
+          cat SHA256SUMS_darwin.txt
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: wx_channel-${{ steps.resolve.outputs.tag }}-macos
+          path: |
+            wx_channel_*_darwin_*.tar.gz
+            SHA256SUMS_darwin.txt
+
+      - name: Upload assets to GitHub Release
+        if: steps.resolve.outputs.tag != 'dev'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ steps.resolve.outputs.tag }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              "wx_channel_${TAG}_darwin_arm64.tar.gz" \
+              "wx_channel_${TAG}_darwin_amd64.tar.gz" \
+              SHA256SUMS_darwin.txt \
+              --clobber
+          else
+            echo "Release $TAG does not exist yet; skipping release upload."
+          fi
