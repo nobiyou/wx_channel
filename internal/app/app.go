@@ -11,7 +11,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -36,7 +35,6 @@ import (
 	"wx_channel/internal/utils"
 	"wx_channel/internal/websocket"
 	"wx_channel/pkg/certificate"
-	"wx_channel/pkg/proxy"
 )
 
 // App 结构体，用于保存依赖项和状态
@@ -150,6 +148,10 @@ func (app *App) logFinderWebStartup() {
 	utils.LogFileInfo("设备标识已确认: %s", app.Cfg.MachineID)
 
 	if report.DiscoverErr != nil {
+		if runtime.GOOS == "darwin" {
+			utils.Warn("[微信视频号配置] 无法确认网页模式，%v。助手将在后台重试。", report.DiscoverErr)
+			return
+		}
 		utils.LogFileInfo("[微信视频号配置] 发现配置异常: %v", report.DiscoverErr)
 		utils.Info("✓ 网页兼容模式(web)已就绪 (未检测到新版 LiteApp 配置，旧版微信可直接代理使用)")
 		return
@@ -163,10 +165,10 @@ func (app *App) logFinderWebStartup() {
 		merged := make([]finderconfig.Result, 0, len(allResults))
 		appliedByPath := make(map[string]finderconfig.Result, len(report.Results))
 		for _, r := range report.Results {
-			appliedByPath[strings.ToLower(r.Path)] = r
+			appliedByPath[r.PathKey()] = r
 		}
 		for _, r := range allResults {
-			if applied, ok := appliedByPath[strings.ToLower(r.Path)]; ok {
+			if applied, ok := appliedByPath[r.PathKey()]; ok {
 				merged = append(merged, applied)
 			} else {
 				merged = append(merged, r)
@@ -180,6 +182,10 @@ func (app *App) logFinderWebStartup() {
 			r.Path, r.Before, r.After, r.Changed, r.HasBackup, r.Backup)
 	}
 
+	if runtime.GOOS == "darwin" {
+		logDarwinFinderWebStatus(report)
+		return
+	}
 	if report.UnclosedCount > 0 {
 		utils.Warn("[微信视频号配置] 当前为 web 模式，检测到 %d 份微信配置尚未关闭 LiteApp（handleFinder=true）；请完全退出微信，后台每5秒检测并在退出后自动关闭", report.UnclosedCount)
 		return
@@ -194,6 +200,22 @@ func (app *App) logFinderWebStartup() {
 	} else {
 		utils.Info("✓ 网页兼容模式(web)已就绪 | 已核对 %d 份微信配置 (均已关闭 LiteApp)", len(allResults))
 	}
+}
+
+func logDarwinFinderWebStatus(report *finderconfig.WebReport) {
+	if report.ApplyErr != nil {
+		if report.ChangedCount > 0 {
+			utils.Warn("[微信视频号配置] 已修改 %d 份配置，其余配置未完成，%v。助手将在后台重试。", report.ChangedCount, report.ApplyErr)
+		} else {
+			utils.Warn("[微信视频号配置] 无法确认网页模式，%v。助手将在后台重试。", report.ApplyErr)
+		}
+		return
+	}
+	if len(report.Results) == 0 {
+		utils.Warn("[微信视频号配置] 未核对到网页模式配置，助手将在后台重试。")
+		return
+	}
+	utils.Info("[微信视频号配置] 已核对 %d 份配置，已修改 %d 份，均为 handleFinder=false。请打开视频号验证连接。", len(report.Results), report.ChangedCount)
 }
 
 func (app *App) initOfficialAccountService() error {
@@ -231,13 +253,6 @@ func (app *App) Run() {
 		color.Red("\n正在关闭服务...%v\n\n", sig)
 		utils.LogSystemShutdown(fmt.Sprintf("收到信号: %v", sig))
 		lifecycleCancel()
-		if os_env == "darwin" {
-			proxy.DisableProxyInMacOS(proxy.ProxySettings{
-				Device:   "",
-				Hostname: "127.0.0.1",
-				Port:     strconv.Itoa(app.Port),
-			})
-		}
 		close(done)
 	}()
 
@@ -437,7 +452,9 @@ func (app *App) Run() {
 
 	// 2. 立即渲染界面面板 (不再受网络连接阻塞)
 	proxyMode := "进程代理"
-	if os_env != "windows" {
+	if os_env == "darwin" {
+		proxyMode = "本地代理（需在微信内设置）"
+	} else if os_env != "windows" {
 		proxyMode = "系统代理"
 	}
 	utils.LogSystemStart(app.Port, proxyMode)
@@ -448,9 +465,11 @@ func (app *App) Run() {
 
 	wsPort := app.Port + 1
 	go app.startWebSocketServer(wsPort)
-	if app.Lifecycle != nil && app.Cfg.AutoOpenChannels {
+	if os_env != "darwin" && app.Lifecycle != nil && app.Cfg.AutoOpenChannels {
 		go app.Lifecycle.Run(lifecycleCtx)
 		utils.LogFileInfo("✓ 视频号页面生命周期管理已启动")
+	} else if os_env == "darwin" {
+		utils.LogFileInfo("macOS 请在微信中手动打开视频号页面")
 	} else {
 		utils.LogFileInfo("视频号页面生命周期管理未启用 (auto_open_channels: false)")
 	}

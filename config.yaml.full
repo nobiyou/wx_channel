@@ -33,12 +33,13 @@ auto_open_channels: true
 
 # 空值/off：保持当前微信配置；web：备份后将 handleFinder 设为 false
 # status：只读检查后退出；restore：从备份恢复原开关后退出
-# 首次切换需先完全退出微信，并以管理员权限运行助手
+# 首次切换需完全退出微信。Windows 以管理员权限运行，macOS 使用当前用户运行。
+# macOS 若读取被拒，在「文件与文件夹」查看启动应用的「微信」开关。该权限涵盖微信数据容器。
 # 已应用 web 模式时只读核对；off 不会自动恢复原开关，恢复请使用 restore
 # 命令行 --finder-mode / --finder-config 优先于此处配置
 finder_mode: ""
 
-# 留空自动查找当前 Windows 用户各账号和资源版本；也可指定文件完整路径
+# 留空自动查找当前 macOS 或 Windows 用户各账号和资源版本；也可指定文件完整路径
 finder_config: ""
 
 # 云端通信密钥（可选，用于加密通信）
