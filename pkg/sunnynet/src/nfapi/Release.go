@@ -17,6 +17,7 @@ BOOL revertWow64FsRedirection(PVOID oldValue) {
 import "C"
 import (
 	"bufio"
+	"context"
 	_ "embed"
 	"fmt"
 	"github.com/qtgolang/SunnyNet/Resource"
@@ -27,7 +28,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"syscall"
 	"time"
 )
@@ -75,11 +75,19 @@ func MoveFileToTempDir(srcFile, destFileName string) (string, error) {
 	return destPath, nil
 }
 
+func isWindows7() bool {
+	ver, err := syscall.GetVersion()
+	if err != nil {
+		return false
+	}
+	major := byte(ver)
+	minor := uint8(ver >> 8)
+	return major == 6 && minor == 1
+}
+
 func Install() string {
 	deleteOldFiles()
-	//XP直接打开不程序，所以就直接忽略
-	s := []string{"OS", "Get", "Caption"}
-	IsWin7 := strings.Index(ExecCommand("Wmic", s), "Windows 7") != -1
+	IsWin7 := isWindows7()
 
 	// C:\Windows\system32\
 	System32Dir := GetSystemDirectory()
@@ -201,7 +209,9 @@ func checkFileIsExist(filename string) bool {
 	return exist
 }
 func ExecCommand(commandName string, params []string) string {
-	cmd := exec.Command(commandName, params...)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, commandName, params...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return err.Error()
@@ -209,7 +219,9 @@ func ExecCommand(commandName string, params []string) string {
 	if runtime.GOOS == "windows" {
 		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	}
-	_ = cmd.Start()
+	if err := cmd.Start(); err != nil {
+		return err.Error()
+	}
 	var s []byte
 	reader := bufio.NewReader(stdout)
 	for {
@@ -219,5 +231,6 @@ func ExecCommand(commandName string, params []string) string {
 		}
 		s = public.BytesCombine(s, line)
 	}
+	_ = cmd.Wait()
 	return string(s)
 }
